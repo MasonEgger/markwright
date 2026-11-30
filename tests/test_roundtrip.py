@@ -12,7 +12,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from markwright import registry
+from markwright import Diagnostic, RenderWarning, registry
 from markwright.codepen import CODEPEN_SCRIPT
 from markwright.instagram import INSTAGRAM_SCRIPT
 from markwright.twitter import TWITTER_SCRIPT
@@ -169,6 +169,21 @@ class TestRoundTripEquivalence:
         assert '<li id="mw-annotation-2-1">A prose note.</li>' in pipeline
 
 
+class TestRoundTripRawHtml:
+    """Embeds inside a raw ``<div>`` with no blank lines render the same in both paths."""
+
+    SOURCE = '<div class="note">\n[youtube dQw4w9WgXcQ]\n[button /start Get started]\n</div>\n'
+
+    def test_both_paths_agree(self) -> None:
+        names = ["youtube", "button"]
+        pipeline = registry.run_post(stub_render(registry.run_pre(self.SOURCE, names)), names, None)
+        in_process = in_process_render(self.SOURCE, names)
+
+        assert _normalize(pipeline) == _normalize(in_process)
+        assert "youtube.com/embed/dQw4w9WgXcQ" in in_process
+        assert '<a class="mw-button" href="/start">Get started</a>' in in_process
+
+
 class TestRoundTripIcons:
     """Icon shortcodes expand from a configured pack the same through the pipeline and in-process."""
 
@@ -279,6 +294,9 @@ class TestRoundTripHighlightEscape:
             r"<^>a\<^> b",
             r"\<^>x<^>",
             r"x \<^>y\<^> and <^>z<^>",
+            'See <a title="<^>x<^>" href="/y">link</a> and <^>z<^>.',
+            "See <!-- <^>x<^> --> and <^>z<^>.",
+            "See <https://e.com/<^>x<^>> and <^>z<^>.",
         ],
     )
     def test_prose_escape_matches_in_process(self, source: str) -> None:
@@ -495,6 +513,116 @@ EMBED_FIXTURE = """\
 
 [instagram CkQuv3_LRgS]
 """
+
+
+class TestRoundTripEmbedBlock:
+    """An embed is its own block in both paths, beside text, in a tight list item, and in a div."""
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "Intro\n[youtube abc]\nOutro *line*\n",
+            '<div class="note">\n[youtube abc]\nbeside\n</div>\n',
+        ],
+        ids=["beside-text", "raw-div"],
+    )
+    def test_both_paths_agree(self, source: str) -> None:
+        names = ["youtube"]
+        pipeline = registry.run_post(stub_render(registry.run_pre(source, names)), names, None)
+
+        assert _normalize(pipeline) == _normalize(in_process_render(source, names))
+
+    def test_a_tight_list_item_holding_an_embed_renders_loose_in_both_paths(self) -> None:
+        # The stub renderer is Python-Markdown, which wraps an indented raw iframe in a paragraph, so the
+        # two outputs are compared on structure; the Hugo integration test covers a CommonMark renderer.
+        source = "- item\n    [youtube abc]\n- next\n"
+        names = ["youtube"]
+        pipeline = registry.run_post(stub_render(registry.run_pre(source, names)), names, None)
+        in_process = in_process_render(source, names)
+
+        for html in (pipeline, in_process):
+            assert html.count("<li>") == 2
+            assert "<p>item</p>" in html
+            assert "<p>next</p>" in html
+            assert html.count("youtube.com/embed/abc") == 1
+
+    def test_the_item_after_text_that_follows_an_embed_stays_an_item_in_both_paths(self) -> None:
+        # Compared on structure, for the stub renderer's paragraph around the iframe (see the test above).
+        source = "1. Watch this:\n    [youtube abc]\n    Then run *this* command.\n2. Next\n"
+        names = ["youtube"]
+        pipeline = registry.run_post(stub_render(registry.run_pre(source, names)), names, None)
+        in_process = in_process_render(source, names)
+
+        for html in (pipeline, in_process):
+            assert html.count("<li>") == 2
+            assert "<p>Then run <em>this</em> command.</p>" in html
+            assert "<p>Next</p>" in html
+
+
+class TestRoundTripMarkedFenceInATightList:
+    """A marked fence under a tight list item keeps the list in both paths."""
+
+    SOURCE = "- Run this:\n    ```command\n    ls\n    ```\n- next\n"
+
+    def test_both_paths_agree(self) -> None:
+        names = ["fence"]
+        pipeline = registry.run_post(stub_render(registry.run_pre(self.SOURCE, names)), names, None)
+        in_process = in_process_render(self.SOURCE, names)
+
+        assert _normalize(pipeline) == _normalize(in_process)
+        assert in_process.count("<li>") == 2
+        assert 'data-prefix="$"' in in_process
+
+    def test_the_item_after_text_that_follows_the_fence_stays_an_item_in_both_paths(self) -> None:
+        source = "- Run this:\n    ```command\n    ls\n    ```\n    After.\n- next\n"
+        names = ["fence"]
+        pipeline = registry.run_post(stub_render(registry.run_pre(source, names)), names, None)
+        in_process = in_process_render(source, names)
+
+        assert _normalize(pipeline) == _normalize(in_process)
+        assert in_process.count("<li>") == 2
+        assert "<p>After.</p>" in in_process
+
+
+class TestRoundTripPrefixFlagBesideAttribute:
+    """A flag beside a highlighter attribute renders the same in both paths."""
+
+    SOURCE = '```command title="x.sh"\nls\n```\n'
+
+    def test_both_paths_agree(self) -> None:
+        names = ["fence"]
+        pipeline = registry.run_post(stub_render(registry.run_pre(self.SOURCE, names)), names, None)
+        in_process = in_process_render(self.SOURCE, names)
+
+        assert _normalize(pipeline) == _normalize(in_process)
+        assert 'data-prefix="$"' in in_process
+        assert "x.sh" in in_process
+
+
+class TestRoundTripShallowListItem:
+    """A marked fence one to three columns under a list item stays in it, and renders the same in both paths."""
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "- Run this:\n  ```command\n  ls\n  ```\n- next\n",
+            "1. Run this:\n   ```command\n   ls\n   ```\n2. next\n",
+        ],
+        ids=["fence-bullet-2", "fence-ordered-3"],
+    )
+    def test_a_marked_fence_matches_in_both_paths(self, source: str) -> None:
+        names = ["fence"]
+        pipeline = registry.run_post(stub_render(registry.run_pre(source, names)), names, None)
+        in_process = in_process_render(source, names)
+
+        assert _normalize(pipeline) == _normalize(in_process)
+        assert in_process.count("<li>") == 2
+
+    # The shallow embed shapes (an embed 1 to 3 columns under a list item) are not compared here: `mw pre` writes
+    # blank lines around them, and the stub renderer, Python-Markdown, ends the item at a blank line before a
+    # line indented less than four columns. The Decision in spec.md's Embeds entry records the difference.
+    # The in-process unit tests in tests/test_youtube.py and the Hugo
+    # integration tests in tests/integration/test_hugo_pipeline.py carry them.
 
 
 class TestRoundTripLoad:
@@ -934,3 +1062,109 @@ class TestRoundTripProperty:
         names = list(registry.EXTENSION_NAMES)
         pipeline = registry.run_post(stub_render(registry.run_pre(document, names)), names)
         assert _normalize(pipeline) == _normalize(in_process_render(document, names))
+
+
+class TestRoundTripDisallowedEnvironment:
+    """The pipeline and the in-process render agree on the HTML and the diagnostics."""
+
+    def test_pipeline_equals_in_process_render_and_diagnostics(self) -> None:
+        source = "# Title\n\n```bash\n[label a.sh]\n[environment prod]\necho hi\n```\n"
+        options = {"fence": {"allowed_environments": ["local"]}}
+        names = ["fence"]
+        pipeline_diagnostics: list[Diagnostic] = []
+        pipeline = registry.run_post(
+            stub_render(registry.run_pre(source, names, options)), names, pipeline_diagnostics, options
+        )
+        instance = markdown.Markdown(
+            extensions=["pymdownx.superfences", "pymdownx.highlight", "markwright.fence"],
+            extension_configs={
+                "pymdownx.highlight": {"pygments_lang_class": True},
+                "markwright.fence": options["fence"],
+            },
+        )
+        with pytest.warns(RenderWarning):
+            in_process = instance.convert(source)
+        assert _normalize(pipeline) == _normalize(in_process)
+        assert pipeline_diagnostics == instance.markwright_diagnostics  # type: ignore[attr-defined]
+        assert [item.line for item in pipeline_diagnostics] == [5]
+
+
+class TestRoundTripHtmlRegions:
+    """A commented-out directive set and a verbatim block read the same in both paths."""
+
+    COMMENTED = (
+        "<!--\n[tab A]\n\nbody\n\n[/tab]\n[youtube dQw4w9WgXcQ]\n"
+        "```command\n[label x.sh]\nmake\n```\n-->\n\nafter <^>this<^>\n"
+    )
+    VERBATIM = "<pre>\n[youtube dQw4w9WgXcQ]\n<^>x<^> :demo-check:\n</pre>\n\nafter <^>this<^> :demo-check:\n"
+
+    @pytest.mark.parametrize("source", [COMMENTED, VERBATIM], ids=["comment", "pre-block"])
+    def test_pipeline_equals_in_process_render(self, source: str, tmp_path: Path) -> None:
+        pack = tmp_path / "pack"
+        pack.mkdir()
+        (pack / "check.svg").write_text('<svg viewBox="0 0 24 24"><path d="M1 1h22v22H1z"/></svg>')
+        names = list(registry.EXTENSION_NAMES)
+        options: dict[str, dict[str, object]] = {"icons": {"packs": {"demo": str(pack)}}}
+        pipeline = registry.run_post(stub_render(registry.run_pre(source, names, options)), names, None, options)
+
+        assert _normalize(pipeline) == _normalize(in_process_render(source, names, options))
+        assert "<mark>this</mark>" in pipeline
+        assert "[youtube dQw4w9WgXcQ]" in pipeline
+        assert "<iframe" not in pipeline
+
+    def test_a_shortcode_after_a_pre_block_is_an_icon_and_the_one_inside_stays_literal(self, tmp_path: Path) -> None:
+        pack = tmp_path / "pack"
+        pack.mkdir()
+        (pack / "check.svg").write_text('<svg viewBox="0 0 24 24"><path d="M1 1h22v22H1z"/></svg>')
+        names = list(registry.EXTENSION_NAMES)
+        options: dict[str, dict[str, object]] = {"icons": {"packs": {"demo": str(pack)}}}
+        pipeline = registry.run_post(stub_render(registry.run_pre(self.VERBATIM, names, options)), names, None, options)
+
+        assert pipeline.count('<span aria-hidden="true" class="mw-icon"><svg') == 1
+        assert "<pre>\n[youtube dQw4w9WgXcQ]\n<^>x<^> :demo-check:\n</pre>" in pipeline
+
+
+class TestRoundTripRawHtmlProse:
+    """A pair and a shortcode in a raw ``<div>`` with no blank lines read the same in both paths."""
+
+    SOURCE = '<div class="note">\nSee <^>this<^> :demo-check: now.\n<a title="<^>x<^>">link</a>\n</div>\n'
+
+    def test_both_paths_agree(self, tmp_path: Path) -> None:
+        pack = tmp_path / "pack"
+        pack.mkdir()
+        (pack / "check.svg").write_text('<svg viewBox="0 0 24 24"><path d="M1 1h22v22H1z"/></svg>')
+        names = ["highlight", "icons"]
+        options: dict[str, dict[str, object]] = {"icons": {"packs": {"demo": str(pack)}}}
+        pipeline = registry.run_post(stub_render(registry.run_pre(self.SOURCE, names, options)), names, None, options)
+        in_process = in_process_render(self.SOURCE, names, options)
+
+        assert _normalize(pipeline) == _normalize(in_process)
+        assert "<mark>this</mark>" in in_process
+        assert 'class="mw-icon"' in in_process
+        assert 'title="<^>x<^>"' in in_process
+
+
+class TestRoundTripRawHtmlLoadOrder:
+    """The raw-HTML preprocessors run after every directive preprocessor, so extension load order never matters."""
+
+    DOCUMENTS = (
+        "<div>\n[tab :demo-check: One]\nbody\n[/tab]\n</div>\n",
+        "<div>\n[button /start Go :demo-check:]\n</div>\n",
+        "<div>\n[youtube dQw4w9WgXcQ]\nSee <^>this<^>.\n</div>\n",
+    )
+    ORDERS = (
+        ["icons", "highlight", "button", "tabs", "youtube"],
+        ["button", "tabs", "youtube", "icons", "highlight"],
+        list(registry.EXTENSION_NAMES),
+    )
+
+    @pytest.mark.parametrize("names", ORDERS, ids=["icons-first", "icons-last", "registry"])
+    @pytest.mark.parametrize("source", DOCUMENTS, ids=["tab-name", "button-text", "embed-beside-pair"])
+    def test_in_process_equals_the_pipeline(self, source: str, names: list[str], tmp_path: Path) -> None:
+        pack = tmp_path / "pack"
+        pack.mkdir()
+        (pack / "check.svg").write_text('<svg viewBox="0 0 24 24"><path d="M1 1h22v22H1z"/></svg>')
+        options: dict[str, dict[str, object]] = {"icons": {"packs": {"demo": str(pack)}}}
+        pipeline = registry.run_post(stub_render(registry.run_pre(source, names, options)), names, None, options)
+
+        assert _normalize(in_process_render(source, names, options)) == _normalize(pipeline)

@@ -21,6 +21,8 @@ if TYPE_CHECKING:
 
     from markdown import Markdown
 
+    from markwright._diagnostics import Diagnostic
+
 # Scheme, "www.", the instagram.com host, and a "p/"-style path segment are
 # all optional, so inputs from a bare shortcode up to a full
 # "https://www.instagram.com/p/<shortcode>" all match. Ported verbatim from
@@ -155,11 +157,11 @@ def expand_source(text: str, options: Mapping[str, object] | None = None) -> str
     :raises OptionError: If ``load`` is not a supported value.
     """
     load = load_mode(options, LOAD_MODES)
-    return map_directive_lines(text, lambda line: _render_match(line, load))
+    return map_directive_lines(text, lambda line: _render_match(line, load), own_block=True, commonmark=True)
 
 
 def apply_html(
-    rendered_html: str, skip_reasons: list[str] | None = None, options: Mapping[str, object] | None = None
+    rendered_html: str, diagnostics: list[Diagnostic] | None = None, options: Mapping[str, object] | None = None
 ) -> str:
     """Inject the Instagram embed script once if an eager Instagram embed is present.
 
@@ -169,7 +171,7 @@ def apply_html(
     is idempotent.
 
     :param rendered_html: Rendered HTML content.
-    :param skip_reasons: Ignored (script injection never skips anything); accepted so the registry calls
+    :param diagnostics: Ignored (script injection never skips anything); accepted so the registry calls
         every post stage with one signature.
     :param options: Ignored; accepted so the registry calls every post stage with one signature.
     :returns: HTML with the Instagram script appended if needed.
@@ -201,7 +203,7 @@ class InstagramPreprocessor(Preprocessor):
             embed_html = _render_match(line, self.load)
             return None if embed_html is None else self.md.htmlStash.store(embed_html)
 
-        return map_directive_lines("\n".join(lines), render).split("\n")
+        return map_directive_lines("\n".join(lines), render, own_block=True).split("\n")
 
 
 class InstagramPostprocessor(Postprocessor):
@@ -239,7 +241,7 @@ class InstagramExtension(Extension):
         """
         preprocessor = InstagramPreprocessor(md, load_mode(self.getConfigs(), LOAD_MODES))
         postprocessor = InstagramPostprocessor(md)
-        md.preprocessors.register(preprocessor, "do-instagram", 20)
+        md.preprocessors.register(preprocessor, "do-instagram", 21)
         md.postprocessors.register(postprocessor, "do-instagram-script", 15)
 
 

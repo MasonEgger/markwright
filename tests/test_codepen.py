@@ -3,9 +3,14 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import markdown
 
 from markwright.codepen import apply_html, expand_source
+
+if TYPE_CHECKING:
+    from markwright import Diagnostic
 
 
 def render(source: str) -> str:
@@ -166,9 +171,9 @@ class TestCodePenStageFunctions:
         assert "ei.js" not in result
 
     def test_apply_html_warnings_stay_empty(self) -> None:
-        warnings: list[str] = []
-        apply_html('<p class="codepen"></p>', warnings)
-        assert warnings == []
+        diagnostics: list[Diagnostic] = []
+        apply_html('<p class="codepen"></p>', diagnostics)
+        assert diagnostics == []
 
     def test_directive_inside_fence_is_unchanged(self) -> None:
         source = "```\n[codepen MattCowley vwPzeX]\n```"
@@ -185,3 +190,31 @@ class TestCodepenSkipsIndentedCode:
 
     def test_directive_under_a_list_item_still_expands(self) -> None:
         assert 'class="codepen"' in render("- item\n\n    [codepen MattCowley vwPzeX]\n")
+
+
+class TestCodePenInsideRawHtml:
+    """A directive line in a raw ``<div>`` with no blank lines expands in-process, as ``expand_source`` does."""
+
+    DIRECTIVE = "[codepen MattCowley vwPzeX]"
+    SOURCE = f'<div class="note">\n{DIRECTIVE}\n</div>'
+
+    def test_the_directive_expands_in_the_div(self) -> None:
+        rendered = render(self.SOURCE)
+
+        assert expand_source(self.DIRECTIVE) in rendered
+        assert self.DIRECTIVE not in rendered
+        assert rendered.startswith('<div class="note">')
+
+
+class TestOwnBlock:
+    """An embed beside text becomes its own block."""
+
+    def test_expand_source_adds_a_blank_line_on_each_side(self) -> None:
+        lines = expand_source("Intro\n[codepen jcoulterdesign npyBME]\nOutro\n").split("\n")
+
+        assert lines[1] == ""
+        assert lines[-3] == ""
+        assert lines[-2] == "Outro"
+
+    def test_an_embed_between_blank_lines_gains_no_extra_blank_line(self) -> None:
+        assert "\n\n\n" not in expand_source("Intro\n\n[codepen jcoulterdesign npyBME]\n\nOutro\n")

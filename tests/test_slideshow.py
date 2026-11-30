@@ -208,3 +208,31 @@ class TestSlideshowKeepsIndentation:
         html = md.convert("!!! note\n\n    [slideshow /a.png /b.png]\n\n    after\n")
 
         assert html.index('class="slideshow"') < html.index("<p>after</p>")
+
+
+class TestSlideshowInsideRawHtml:
+    """A directive line in a raw ``<div>`` with no blank lines expands in-process, as ``expand_source`` does."""
+
+    DIRECTIVE = "[slideshow https://a.png https://b.png]"
+    SOURCE = f'<div class="note">\n{DIRECTIVE}\n</div>'
+
+    def test_the_directive_expands_in_the_div(self) -> None:
+        rendered = render_slideshow(self.SOURCE)
+
+        assert expand_source(self.DIRECTIVE) in rendered
+        assert self.DIRECTIVE not in rendered
+        assert rendered.startswith('<div class="note">')
+
+
+class TestOwnBlock:
+    """An embed beside text becomes its own block."""
+
+    def test_expand_source_adds_a_blank_line_on_each_side(self) -> None:
+        lines = expand_source("Intro\n[slideshow https://a.png https://b.png]\nOutro\n").split("\n")
+
+        assert lines[1] == ""
+        assert lines[-3] == ""
+        assert lines[-2] == "Outro"
+
+    def test_an_embed_between_blank_lines_gains_no_extra_blank_line(self) -> None:
+        assert "\n\n\n" not in expand_source("Intro\n\n[slideshow https://a.png https://b.png]\n\nOutro\n")

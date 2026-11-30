@@ -98,7 +98,7 @@ def expand_source(text: str, options: Mapping[str, object] | None = None) -> str
     :param options: Ignored; accepted so the registry calls every pre stage with one signature.
     :returns: The text with standalone slideshow embeds replaced by HTML.
     """
-    return map_directive_lines(text, _render_match)
+    return map_directive_lines(text, _render_match, own_block=True, commonmark=True)
 
 
 class SlideshowPreprocessor(Preprocessor):
@@ -118,7 +118,7 @@ class SlideshowPreprocessor(Preprocessor):
             slideshow_html = _render_match(line)
             return None if slideshow_html is None else self.md.htmlStash.store(slideshow_html)
 
-        return map_directive_lines("\n".join(lines), render).split("\n")
+        return map_directive_lines("\n".join(lines), render, own_block=True).split("\n")
 
 
 class SlideshowExtension(Extension):
@@ -133,7 +133,7 @@ class SlideshowExtension(Extension):
         :param md: The Markdown instance to extend.
         """
         preprocessor = SlideshowPreprocessor(md)
-        md.preprocessors.register(preprocessor, "do-slideshow", 20)
+        md.preprocessors.register(preprocessor, "do-slideshow", 21)
 
 
 def makeExtension(**kwargs: object) -> SlideshowExtension:  # noqa: N802 - Python-Markdown's loader name

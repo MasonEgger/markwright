@@ -5,8 +5,68 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- An `[environment NAME]` directive outside `fence.allowed_environments` is now reported, in `mw post --warn`, `mw render --warn`, and in-process, as a `Diagnostic` with the reason `disallowed-environment`.
+  The `mw-fence` marker (still version 1) carries `disallowed_environment` and `line` for it.
+  A fence holding an unlisted `[environment NAME]` now gains an `mw-fence` marker, so it renders as its own block like any fence with a directive.
+- A render through Python-Markdown now reports what `mw post --warn` reports.
+  The `fence`, `grid`, `tabs`, and `annotate` post stages hand each problem (an unclosed `[card]`, a stray `[/tab]`, a marker with no block after it) to one `report` call, which appends a `Diagnostic` to `md.markwright_diagnostics` and emits one `RenderWarning` that carries it.
+  `Diagnostic` (a frozen record of `extension`, `line`, `directive`, `reason`, and `message`) and `RenderWarning` are re-exported from the package root, and `reason` comes from a closed vocabulary listed on the CLI and config pages.
+  The list is empty at the start of each non-blank `convert()` and after `md.reset()`.
+- `mw render` takes `--warn` and `--no-warn`, and the `warn` config key is now its default too.
+  Each report prints as one `mw: warning:` line on stderr, and `PYTHONWARNINGS=error` does not turn it into a failure there.
+- The docs site loads `docs/hooks/strict_warnings.py`, which logs each `RenderWarning` at WARNING so `mkdocs build --strict` fails on a markwright diagnostic.
+  The MkDocs integration page documents it as a host example.
+
+### Upgrading
+
+- An embed (`[youtube ...]`, `[codepen ...]`, `[twitter ...]`, `[instagram ...]`, `[slideshow ...]`, `[compare ...]`) beside text is now its own block, in `mw pre` and in-process.
+  It splits the paragraph, list item text, or heading it sat beside.
+  A tight list item that holds an embed now renders loose under a CommonMark renderer, and in-process when the embed is indented four or more columns.
+  Item text after the embed ends in a blank line as well, so the next list item stays an item.
+  Under a CommonMark renderer the lines after it now render as Markdown instead of raw HTML.
+  An embed already between blank lines, or inside a raw HTML block, is unchanged.
+- A fence with a directive or a flag under a tight list item now keeps the list: the marker gets a blank line before it, a marked fence indented four or more columns gets a blank line after its closing fence when text follows, and that text gets one before the next item, so the item renders loose and the next item stays an item.
+  Before, in-process, such a fence ended the list at that item.
+  A fence already after a blank line, an unmarked fence, and a quoted fence are unchanged.
+  `mw pre` now also writes a blank line before the marker of a marked fence that follows a text line, at column 0 included; the rendered HTML is unchanged.
+  A marked fence indented one to three columns right under a text line gets its marker at four columns with no blank line around it, so the item and the list stay whole in-process.
+- An embed indented one to three columns under a list item gets its blank lines from `mw pre`, so a CommonMark renderer keeps it in the item and renders the text after it as Markdown.
+  In-process it gets none, since Python-Markdown ends the item at a blank line there, so the embed stays in the item, which stays tight.
+- The second parameter of every `apply_html` and of `registry.run_post` is now `diagnostics: list[Diagnostic] | None`, where it was `skip_reasons: list[str] | None`.
+  A caller that passes the list by keyword renames it, and one that reads the list reads `Diagnostic` records, each with a `message`.
+  `mw post --warn` prints the same lines as before.
+- A document that holds a directive line, a fence directive, a highlight pair, or an icon shortcode inside a multi-line HTML comment or a `<pre>`, `<script>`, `<style>`, or `<textarea>` block now keeps that text as written, and one that holds them in a raw HTML block such as a `<div>` now renders them in-process, as `mw pre` already did.
+  Check such a page if you relied on the old output.
+
 ### Fixed
 
+- A grid or tabs problem report names the line the author wrote.
+  Before, the `line` in the report counted from the text the stage received, so a line an earlier stage added above it (a fence marker or a mermaid diagram), or the front matter block under `mw pre`, shifted it.
+  `run_pre` now keeps a line map between stages and rebases each marker's `line` through it.
+- A label, a secondary label, an environment, or a prefix flag on a fence now works beside the highlighter's line numbers in a table (Pygments `linenums`, Hugo `lineNos = true` or `{linenos=table}`).
+  Before, the classes and the `<li>` prefixes landed on the line-number gutter's `<pre>`, so the numbers were prefixed and the code was not.
+  The post stage now skips the first cell of the table the highlighter wrote for the fence (one that opens after the marker and has a second cell), whatever its classes (Hugo's `noClasses = true` gives it none) and whatever sits around it, such as the `<th>` filename row Pygments writes for a `title`, and styles the code cell's `<pre>`.
+  A table the author wrote is never a gutter, so a marked fence in each cell of a two-column table is styled on its own `<pre>`.
+  Inline line numbers (`linenums_style: inline` or `pymdownx-inline`, `lineNumbersInTable = false`) already worked and keep each number in its line's `<li>`.
+- A line prefix now keeps a span the highlighter wraps around a whole line inside that line's `<li>`: Pygments `hl_lines` and `line_spans`, and Chroma with Hugo's default `noClasses = true`.
+  Before, the span closed in the next `<li>`, and when the last line was wrapped (`line_spans`, or `hl_lines` on the last line) the wrap added one empty prefixed line after it.
+- A prefix flag beside a highlighter attribute now works: `command hl_lines="1"`, `command title="x.sh"`, and Hugo's `command {hl_lines=[1]}` give the `$` prefix, and `mw pre` writes `bash hl_lines="1"`; with no language left (`line_numbers hl_lines="1"`) it writes `text` before the attribute.
+  Before, the whole info string was split on commas, so the prefix was dropped, and under Hugo the flag was taken as the language, which turned syntax highlighting off.
+- A highlight pair or an icon shortcode in the text of a raw HTML block, such as a `<div>` with no blank lines, now renders in-process, as `mw pre` already rendered it.
+  Python-Markdown stashes such a block before the inline processors run, so a preprocessor at 20.5, below every directive preprocessor and above `html_block`, now applies the pre stage to each block, whatever order the extensions load in.
+  A pair or shortcode inside a tag's attribute stays as written.
+- A directive line inside a raw HTML block, such as a `[youtube ...]` or `[button ...]` line in a `<div class="note">`, now expands in-process, as `mw pre` already expanded it.
+  The embed, button, lightbox, and annotate preprocessors moved from priority 20 to 21, ahead of Python-Markdown's `html_block`, beside grid and tabs.
+  Output for a directive outside raw HTML does not change.
+- The highlight pre stage now skips HTML tags, comments, and autolinks, as the icons stage does.
+  A `<^>` pair inside an attribute, such as `<a title="<^>x<^>">`, no longer breaks the tag, in `mw pre` or in-process, and a backtick in an attribute no longer opens an inline code span.
+  A pair in the text beside a tag still wraps, and a pair may still span a tag.
+- A multi-line HTML comment is now skipped by every stage, in both paths: a `[tab]`, `[youtube ...]`, or `[annotate]` line, a fence directive, a highlight marker, or an icon shortcode inside one stays as written.
+  Before, the `-->` of a marker comment `mw pre` wrote inside the author's comment ended it, and the commented-out text was published.
+- A `<pre>`, `<script>`, `<style>`, or `<textarea>` block is now verbatim to every pre stage, so a directive, a highlight marker, or an icon shortcode inside one stays literal.
+  Before, only icons skipped a block, and only one that opened with `<pre class="mermaid">`.
 - A fenced code block inside a block quote, such as a `> [!NOTE]` alert, is now read as code.
   Its `[label]`, `[secondary_label]`, and `[environment]` directives and its prefix flags apply in-process and through `mw pre | renderer | mw post`; they used to stay in the block as text.
   `mw pre` also leaves a highlight marker, an icon shortcode, and a directive line inside such a block for the code, where it used to rewrite them as prose.

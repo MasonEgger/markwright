@@ -138,8 +138,9 @@ A stray card outside any grid.
 This tab never closes.
 """
 
-# Goldmark must pass raw HTML and the mw-fence comment through (unsafe), and Chroma
-# must emit CSS classes (noClasses = false) so the highlight markup carries class hooks.
+# Goldmark must pass raw HTML and the mw-fence comment through (unsafe). The default sets
+# noClasses = false for the tests' class assertions and annotate's (N)! test; the
+# noClasses = true test passes its own config.
 HUGO_CONFIG = """\
 baseURL = "https://example.org/"
 title = "mw integration"
@@ -264,18 +265,19 @@ def test_indented_and_list_item_fences_survive_hugo(tmp_path: Path) -> None:
     assert "[label" not in final
 
 
-def _pipeline_through_hugo(tmp_path: Path, source: str) -> str:
+def _pipeline_through_hugo(tmp_path: Path, source: str, hugo_config: str = HUGO_CONFIG) -> str:
     """Run ``source`` through ``mw pre``, a Hugo build, and ``mw post``.
 
     :param tmp_path: A scratch directory for the Hugo site.
     :param source: Markdown source text.
+    :param hugo_config: The site's ``hugo.toml``; the default sets ``noClasses = false``.
     :returns: The final HTML of the built page.
     """
     assert HUGO is not None
     site = tmp_path / "site"
     (site / "content").mkdir(parents=True)
     (site / "layouts" / "_default").mkdir(parents=True)
-    (site / "hugo.toml").write_text(HUGO_CONFIG)
+    (site / "hugo.toml").write_text(hugo_config)
     (site / "layouts" / "_default" / "single.html").write_text(SINGLE_LAYOUT)
     (site / "content" / "page.md").write_text('+++\ntitle = "Page"\n+++\n\n' + _run_mw(["pre"], source))
     subprocess.run([HUGO, "--quiet"], cwd=site, check=True)
@@ -526,3 +528,237 @@ def test_highlight_pairing_matches_in_process_over_generated_documents_through_h
     assert differing == []
     # The corpus must reach a highlight, or equality proves nothing
     assert highlighted_documents
+
+
+@requires_tools
+def test_commented_out_directives_stay_inside_the_comment_through_hugo(tmp_path: Path) -> None:
+    source = "<!--\n[tab A]\n\nbody\n\n[/tab]\n[youtube dQw4w9WgXcQ]\n-->\n\nafter\n"
+
+    final = _pipeline_through_hugo(tmp_path, source)
+
+    assert "<!--\n[tab A]" in final
+    assert "[youtube dQw4w9WgXcQ]\n-->" in final
+    assert "tabbed-set" not in final
+    assert "<iframe" not in final
+
+
+@requires_tools
+def test_an_embed_beside_text_is_its_own_block_through_hugo(tmp_path: Path) -> None:
+    final = _pipeline_through_hugo(tmp_path, "Intro\n[youtube abc]\nOutro *line*\n")
+
+    assert "youtube.com/embed/abc" in final
+    assert "Outro <em>line</em>" in final
+    assert "<p>Intro</p>" in final
+
+
+@requires_tools
+def test_a_tight_list_item_holding_an_embed_keeps_both_items_through_hugo(tmp_path: Path) -> None:
+    final = _pipeline_through_hugo(tmp_path, "- item\n    [youtube abc]\n- next\n")
+
+    assert final.count("<li>") == 2
+    assert "youtube.com/embed/abc" in final
+    assert "<p>next</p>" in final
+
+
+@requires_tools
+def test_a_marked_fence_under_a_tight_list_item_keeps_both_items_through_hugo(tmp_path: Path) -> None:
+    final = _pipeline_through_hugo(tmp_path, "- Run this:\n    ```command\n    ls\n    ```\n- next\n")
+
+    assert final.count("<ul>") == 1
+    first_item = final.index("<li>")
+    second_item = final.index("<li>", first_item + 1)
+    assert first_item < final.index('class="prefixed command chroma"') < second_item
+    assert "next" in final[second_item:]
+    assert '<li data-prefix="$">' in final
+
+
+@requires_tools
+def test_a_shallow_marked_fence_and_embed_stay_in_their_items_through_hugo(tmp_path: Path) -> None:
+    final = _pipeline_through_hugo(
+        tmp_path, "- Run this:\n  ```command\n  ls\n  ```\n- item\n  [youtube abc]\n- next\n"
+    )
+
+    assert final.count("<ul>") == 1
+    assert final.index('class="prefixed command chroma"') < final.index("next")
+    assert final.index("youtube.com/embed/abc") < final.index("next")
+
+
+@requires_tools
+def test_the_item_after_text_that_follows_an_embed_or_a_marked_fence_stays_an_item_through_hugo(
+    tmp_path: Path,
+) -> None:
+    final = _pipeline_through_hugo(
+        tmp_path,
+        "1. Watch this:\n    [youtube abc]\n    Then run *this* command.\n"
+        "2. Run this:\n    ```command\n    ls\n    ```\n    After.\n3. Next\n",
+    )
+
+    assert final.count("<li>") == 3
+    assert "<p>Then run <em>this</em> command.</p>" in final
+    assert "<p>After.</p>" in final
+    assert "<li>\n<p>Next</p>\n</li>" in final
+
+
+@requires_tools
+def test_a_flag_and_attribute_with_no_language_keep_highlighting_through_hugo(tmp_path: Path) -> None:
+    final = _pipeline_through_hugo(tmp_path, "```line_numbers {hl_lines=[1]}\nalpha\nbeta\n```\n")
+
+    assert 'class="language-text"' in final
+    assert "hl_lines" not in final
+    assert 'data-prefix="1"' in final
+    assert 'data-prefix="2"' in final
+    assert 'class="line hl"' in final
+
+
+@requires_tools
+def test_a_prefix_flag_beside_hugo_attribute_braces_keeps_the_prefix_and_highlighting(tmp_path: Path) -> None:
+    final = _pipeline_through_hugo(tmp_path, "```command {hl_lines=[1]}\nls\n```\n")
+
+    assert 'class="prefixed command chroma"' in final
+    assert '<li data-prefix="$">' in final
+    assert 'class="language-bash"' in final
+
+
+@requires_tools
+@pytest.mark.parametrize(
+    ("source", "list_tag"),
+    [
+        ("1. Watch this:\n   [youtube abc]\n   Then run *this* command.\n2. Next\n", "ol"),
+        ("- Watch this:\n  [youtube abc]\n  Then run *this* command.\n- Next\n", "ul"),
+    ],
+    ids=["ordered-3", "bullet-2"],
+)
+def test_a_shallow_embed_keeps_its_item_and_the_text_after_it_renders_through_hugo(
+    tmp_path: Path, source: str, list_tag: str
+) -> None:
+    final = _pipeline_through_hugo(tmp_path, source)
+
+    assert final.count(f"<{list_tag}>") == 1
+    first_item = final.index("<li>")
+    second_item = final.index("<li>", first_item + 1)
+    assert first_item < final.index("youtube.com/embed/abc") < second_item
+    assert "<em>this</em>" in final[first_item:second_item]
+    assert "Next" in final[second_item:]
+
+
+@requires_tools
+def test_prefixed_fence_with_inline_styles_keeps_each_line_in_its_item(tmp_path: Path) -> None:
+    # Hugo's default noClasses = true wraps each line in <span style="display:flex;"><span>
+    inline_style_config = HUGO_CONFIG.replace("noClasses = false", "noClasses = true")
+    source = "```command\nls\ncd x\npwd\n```\n"
+
+    final = _pipeline_through_hugo(tmp_path, source, inline_style_config)
+
+    code_inner = final[final.index("<ol>") : final.index("</ol>")]
+    items = re.findall(r"<li data-prefix=\"\$\">(.*?)</li>", code_inner, flags=re.DOTALL)
+    assert len(items) == 3
+    for item in items:
+        assert item.count("<span") == item.count("</span>")
+        assert item.count("<span") > 0
+
+
+@requires_tools
+@pytest.mark.parametrize(
+    ("hugo_settings", "info_attribute", "in_table"),
+    [
+        ("lineNos = true", "", True),
+        ("lineNos = true\nnoClasses = true", "", True),
+        ("lineNos = true\nlineNumbersInTable = false", "", False),
+        ("lineNos = true\nlineNumbersInTable = false\nnoClasses = true", "", False),
+        ("", " {linenos=table}", True),
+        ("", " {linenos=inline}", False),
+    ],
+    ids=["table", "table-inline-styles", "inline", "inline-inline-styles", "fence-table", "fence-inline"],
+)
+def test_prefixed_labeled_fence_beside_line_numbers_styles_the_code_pre(
+    tmp_path: Path, hugo_settings: str, info_attribute: str, in_table: bool
+) -> None:
+    highlight_settings = f"[markup.highlight]\nnoClasses = false\n{hugo_settings}\n"
+    hugo_config = HUGO_CONFIG.replace("[markup.highlight]\nnoClasses = false\n", highlight_settings)
+    if "noClasses = true" in hugo_settings:
+        hugo_config = hugo_config.replace("noClasses = false\n", "", 1)
+    source = (
+        f"```command{info_attribute}\n[label deploy.sh]\n[secondary_label out]\n[environment local]\n"
+        "ls <^>-la<^>\ncd x\n```\n"
+    )
+
+    final = _pipeline_through_hugo(tmp_path, source, hugo_config)
+
+    pre_tags = re.findall(r"<pre\b[^>]*>", final)
+    prefixed_pres = [pre_tag for pre_tag in pre_tags if "prefixed" in pre_tag]
+    assert len(prefixed_pres) == 1
+    assert final.index('<div class="code-label"') < final.index(prefixed_pres[0])
+    assert len(pre_tags) == (2 if in_table else 1)
+    if in_table:
+        # The gutter <pre> comes first, with no class and no <li> of its own
+        gutter = final[final.index(pre_tags[0]) : final.index("</pre>")]
+        assert "prefixed" not in gutter
+        assert "<li" not in gutter
+        assert "environment-local" not in gutter
+    code_inner = final[final.index("<ol>") : final.index("</ol>")]
+    items = re.findall(r'<li data-prefix="\$">(.*?)</li>', code_inner, flags=re.DOTALL)
+    assert len(items) == 2
+    for item in items:
+        assert item.count("<span") == item.count("</span>")
+    assert final.count("secondary-code-label") == 1
+    assert "<mark>-la</mark>" in final
+    assert "[label" not in final
+    assert "<!-- mw-fence" not in final
+
+
+@requires_tools
+def test_annotate_fence_beside_a_line_number_table_binds_to_the_code_pre(tmp_path: Path) -> None:
+    hugo_config = HUGO_CONFIG.replace("noClasses = false\n", "noClasses = false\nlineNos = true\n")
+    source = "[annotate]\n```command\n[label deploy.sh]\n./deploy.sh --prod # (1)!\n```\n\n1. The first note.\n"
+
+    final = _pipeline_through_hugo(tmp_path, source, hugo_config)
+
+    assert final.count("<li data-prefix=") == 1
+    gutter = final[final.index("<pre") : final.index("</pre>")]
+    assert "<li" not in gutter
+    assert "mw-annotation" in final
+    assert "(1)!" not in final
+
+
+AUTHOR_TABLE_SOURCE = """\
+<table>
+<tr><th>Linux</th><th>Windows</th></tr>
+<tr>
+<td>
+
+```command
+[label linux.sh]
+ls
+```
+
+</td>
+<td>
+
+```custom_prefix(>\\s),bash
+[label win.cmd]
+dir
+```
+
+</td>
+</tr>
+</table>
+"""
+
+
+@requires_tools
+@pytest.mark.parametrize("hugo_settings", ["", "lineNos = true"], ids=["no-numbers", "line-number-table"])
+@pytest.mark.parametrize("no_classes", ["false", "true"])
+def test_marked_fences_in_an_authors_table_are_styled_each_on_its_own_pre(
+    tmp_path: Path, hugo_settings: str, no_classes: str
+) -> None:
+    hugo_config = HUGO_CONFIG.replace("noClasses = false", f"noClasses = {no_classes}\n{hugo_settings}")
+
+    final = _pipeline_through_hugo(tmp_path, AUTHOR_TABLE_SOURCE, hugo_config)
+
+    prefixed_pres = [pre_tag for pre_tag in re.findall(r"<pre\b[^>]*>", final) if "prefixed" in pre_tag]
+    assert len(prefixed_pres) == 2
+    assert "prefixed command" in prefixed_pres[0]
+    assert "prefixed custom_prefix" in prefixed_pres[1]
+    assert final.count('<li data-prefix="$">') == 1
+    assert final.count('<li data-prefix="&gt; ">') == 1
+    assert final.count('<div class="code-label"') == 2

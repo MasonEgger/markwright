@@ -21,6 +21,8 @@ if TYPE_CHECKING:
 
     from markdown import Markdown
 
+    from markwright._diagnostics import Diagnostic
+
 # Scheme, "www.", and the twitter.com/x.com host are all optional, and when
 # present must be followed by a "/", so inputs from a bare "user/status/id"
 # up to a full "https://www.twitter.com/user/status/id" all match. Ported
@@ -148,11 +150,11 @@ def expand_source(text: str, options: Mapping[str, object] | None = None) -> str
     :raises OptionError: If ``load`` is not a supported value.
     """
     load = load_mode(options, LOAD_MODES)
-    return map_directive_lines(text, lambda line: _render_match(line, load))
+    return map_directive_lines(text, lambda line: _render_match(line, load), own_block=True, commonmark=True)
 
 
 def apply_html(
-    rendered_html: str, skip_reasons: list[str] | None = None, options: Mapping[str, object] | None = None
+    rendered_html: str, diagnostics: list[Diagnostic] | None = None, options: Mapping[str, object] | None = None
 ) -> str:
     """Inject the Twitter widgets script once if an eager Twitter embed is present.
 
@@ -162,7 +164,7 @@ def apply_html(
     is idempotent.
 
     :param rendered_html: Rendered HTML content.
-    :param skip_reasons: Ignored (script injection never skips anything); accepted so the registry calls
+    :param diagnostics: Ignored (script injection never skips anything); accepted so the registry calls
         every post stage with one signature.
     :param options: Ignored; accepted so the registry calls every post stage with one signature.
     :returns: HTML with the Twitter script appended if needed.
@@ -194,7 +196,7 @@ class TwitterPreprocessor(Preprocessor):
             embed_html = _render_match(line, self.load)
             return None if embed_html is None else self.md.htmlStash.store(embed_html)
 
-        return map_directive_lines("\n".join(lines), render).split("\n")
+        return map_directive_lines("\n".join(lines), render, own_block=True).split("\n")
 
 
 class TwitterPostprocessor(Postprocessor):
@@ -232,7 +234,7 @@ class TwitterExtension(Extension):
         """
         preprocessor = TwitterPreprocessor(md, load_mode(self.getConfigs(), LOAD_MODES))
         postprocessor = TwitterPostprocessor(md)
-        md.preprocessors.register(preprocessor, "do-twitter", 20)
+        md.preprocessors.register(preprocessor, "do-twitter", 21)
         md.postprocessors.register(postprocessor, "do-twitter-script", 15)
 
 

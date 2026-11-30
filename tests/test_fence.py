@@ -3,11 +3,19 @@
 
 from __future__ import annotations
 
+import warnings
+
 import markdown
 import pytest
 
-from markwright import ConfigWarning, OptionError
+from markwright import ConfigWarning, Diagnostic, OptionError, RenderWarning
 from markwright.fence import FenceExtension, apply_html, environment_names, expand_source
+from markwright.registry import run_post, run_pre
+
+
+def messages(diagnostics: list[Diagnostic]) -> list[str]:
+    """Return the --warn message of each diagnostic."""
+    return [diagnostic.message for diagnostic in diagnostics]
 
 
 def _stub_render(markdown_text: str) -> str:
@@ -424,11 +432,11 @@ class TestFenceApplyHtml:
         ],
     )
     def test_wrong_shape_payload_skips_instead_of_crashing(self, payload: str, reason: str) -> None:
-        skip_reasons: list[str] = []
-        result = apply_html(f"<!-- mw-fence:{payload} -->\n<pre><code>x\n</code></pre>", skip_reasons)
+        diagnostics: list[Diagnostic] = []
+        result = apply_html(f"<!-- mw-fence:{payload} -->\n<pre><code>x\n</code></pre>", diagnostics)
         assert result == "\n<pre><code>x\n</code></pre>"
-        assert len(skip_reasons) == 1
-        assert reason in skip_reasons[0]
+        assert len(diagnostics) == 1
+        assert reason in diagnostics[0].message
 
     def test_unknown_payload_fields_are_ignored(self) -> None:
         marked = '<!-- mw-fence:{"version": 1, "label": "a.sh", "future_field": 3} -->\n<pre><code>x\n</code></pre>'
@@ -439,32 +447,32 @@ class TestFenceApplyHtml:
             '<!-- mw-fence:{"version": 1, "environment": "a"} -->\n<p>no code</p>\n'
             '<!-- mw-fence:{"version": 1, "environment": "b"} -->\n<pre><code>x\n</code></pre>'
         )
-        skip_reasons: list[str] = []
-        result = apply_html(marked, skip_reasons)
+        diagnostics: list[Diagnostic] = []
+        result = apply_html(marked, diagnostics)
         assert '<pre class="environment-b">' in result
         assert "environment-a" not in result
-        assert skip_reasons == ["Skipping mw-fence marker with no following code block"]
+        assert messages(diagnostics) == ["Skipping mw-fence marker with no following code block"]
 
     def test_malformed_json_warns_and_skips(self) -> None:
         html_input = "<!-- mw-fence:{not json -->\n<pre><code>x\n</code></pre>"
-        skip_reasons: list[str] = []
-        result = apply_html(html_input, skip_reasons)
-        assert len(skip_reasons) == 1
+        diagnostics: list[Diagnostic] = []
+        result = apply_html(html_input, diagnostics)
+        assert len(diagnostics) == 1
         assert "code-label" not in result
         assert "<!-- mw-fence:" not in result
 
     def test_unsupported_version_warns_and_skips(self) -> None:
         html_input = '<!-- mw-fence:{"version": 999, "label": "x"} -->\n<pre><code>x\n</code></pre>'
-        skip_reasons: list[str] = []
-        result = apply_html(html_input, skip_reasons)
-        assert len(skip_reasons) == 1
+        diagnostics: list[Diagnostic] = []
+        result = apply_html(html_input, diagnostics)
+        assert len(diagnostics) == 1
         assert "code-label" not in result
 
     def test_no_following_code_block_warns(self) -> None:
         html_input = '<!-- mw-fence:{"version": 1, "label": "x"} -->\n<p>no code here</p>'
-        skip_reasons: list[str] = []
-        result = apply_html(html_input, skip_reasons)
-        assert len(skip_reasons) == 1
+        diagnostics: list[Diagnostic] = []
+        result = apply_html(html_input, diagnostics)
+        assert len(diagnostics) == 1
         assert "code-label" not in result
 
     def test_warnings_none_is_silent_no_op(self) -> None:
@@ -703,3 +711,674 @@ class TestEnvironmentNames:
         source = "```mermaid\n[environment a]\ngraph TD\n```\n"
         assert environment_names(source, skip_mermaid=True) == []
         assert environment_names(source, skip_mermaid=False) == ["a"]
+
+
+class TestDiagnostics:
+    def test_a_malformed_marker_is_a_malformed_marker_report_with_no_line(self) -> None:
+        diagnostics: list[Diagnostic] = []
+        apply_html("<!-- mw-fence:{not json -->\n<pre><code>x\n</code></pre>", diagnostics)
+        assert [(item.extension, item.reason, item.line, item.directive) for item in diagnostics] == [
+            ("fence", "malformed-marker", None, None)
+        ]
+
+    def test_a_marker_with_no_code_block_is_a_no_target_report(self) -> None:
+        diagnostics: list[Diagnostic] = []
+        apply_html('<!-- mw-fence:{"version": 1, "label": "x"} -->\n<p>no code</p>', diagnostics)
+        assert [(item.extension, item.reason) for item in diagnostics] == [("fence", "no-target")]
+
+    def test_an_in_process_render_reports_a_marker_with_no_code_block(self) -> None:
+        md = markdown.Markdown(extensions=["markwright.fence"])
+        with pytest.warns(RenderWarning):
+            md.convert('<!-- mw-fence:{"version": 1, "label": "x"} -->\n\ntext')
+        assert [item.reason for item in md.markwright_diagnostics] == ["no-target"]  # type: ignore[attr-defined]
+
+
+class TestDisallowedEnvironmentReport:
+    """An unlisted [environment NAME] is reported in both paths."""
+
+    ALLOWED = {"allowed_environments": ["local"]}
+    SOURCE = "```\n[environment prod]\nssh root@server\n```"
+
+    def test_the_marker_carries_the_name_and_the_directive_line(self) -> None:
+        result = expand_source(self.SOURCE, self.ALLOWED)
+        assert '"disallowed_environment": "prod"' in result
+        assert '"line": 2' in result
+        assert "[environment prod]" in result.split("-->", 1)[1]
+
+    def test_the_marker_sits_beside_a_label(self) -> None:
+        result = expand_source("```\n[label a.sh]\n[environment prod]\ncode\n```", self.ALLOWED)
+        assert '"label": "a.sh"' in result
+        assert '"disallowed_environment": "prod"' in result
+        assert '"line": 3' in result
+
+    def test_a_fence_with_only_the_disallowed_line_gets_a_marker_with_only_that_field(self) -> None:
+        result = expand_source(self.SOURCE, self.ALLOWED)
+        marker = result.split("\n", 1)[0]
+        assert marker.startswith('<!-- mw-fence:{"version": 1')
+        assert '"label"' not in marker
+        assert '"environment"' not in marker
+
+    def test_an_allowed_environment_is_not_reported(self) -> None:
+        result = expand_source("```\n[environment local]\ncode\n```", self.ALLOWED)
+        assert "disallowed_environment" not in result
+
+    def test_omitting_the_allowlist_reports_nothing(self) -> None:
+        assert "disallowed_environment" not in expand_source(self.SOURCE)
+
+    def test_the_post_stage_reports_a_diagnostic_and_changes_no_html(self) -> None:
+        rendered = _stub_render(expand_source(self.SOURCE, self.ALLOWED))
+        diagnostics: list[Diagnostic] = []
+        result = apply_html(rendered, diagnostics)
+        assert diagnostics == [
+            Diagnostic(
+                extension="fence",
+                line=2,
+                directive="[environment prod]",
+                reason="disallowed-environment",
+                message=diagnostics[0].message,
+            )
+        ]
+        assert "prod" in diagnostics[0].message
+        assert "2" in diagnostics[0].message
+        without_field = rendered.replace(', "disallowed_environment": "prod"', "").replace(', "line": 2', "")
+        assert apply_html(without_field) == result
+
+    def test_an_in_process_render_reports_the_same_diagnostic(self) -> None:
+        md = markdown.Markdown(
+            extensions=["pymdownx.superfences", "markwright.fence"],
+            extension_configs={"markwright.fence": self.ALLOWED},
+        )
+        with pytest.warns(RenderWarning):
+            md.convert(self.SOURCE)
+        pipeline: list[Diagnostic] = []
+        apply_html(_stub_render(expand_source(self.SOURCE, self.ALLOWED)), pipeline)
+        assert md.markwright_diagnostics == pipeline  # type: ignore[attr-defined]
+
+    def test_an_in_process_render_reports_the_source_line_under_a_directive_line_above(self) -> None:
+        source = "Intro\n\n```\n[environment prod]\ncode\n```"
+        md = markdown.Markdown(
+            extensions=["pymdownx.superfences", "markwright.fence"],
+            extension_configs={"markwright.fence": self.ALLOWED},
+        )
+        with pytest.warns(RenderWarning):
+            md.convert(source)
+        assert [item.line for item in md.markwright_diagnostics] == [4]  # type: ignore[attr-defined]
+
+
+class TestDisallowedEnvironmentIsAMarkedFence:
+    """A fence marked only for a disallowed environment has the block structure of any marked fence."""
+
+    @staticmethod
+    def render_under_paragraph(environment: str) -> str:
+        md = markdown.Markdown(
+            extensions=["pymdownx.superfences", "markwright.fence"],
+            extension_configs={"markwright.fence": {"allowed_environments": ["local"]}},
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RenderWarning)
+            return md.convert(f"Run this:\n```bash\n[environment {environment}]\nssh root@x\n```")
+
+    def test_the_fence_leaves_the_paragraph_as_it_does_with_an_allowed_environment(self) -> None:
+        allowed = self.render_under_paragraph("local")
+        disallowed = self.render_under_paragraph("prod")
+        assert allowed.startswith("<p>Run this:</p>")
+        assert disallowed.startswith("<p>Run this:</p>")
+
+    def test_the_disallowed_line_stays_in_the_code(self) -> None:
+        rendered = self.render_under_paragraph("prod")
+        assert "environment" in rendered
+        assert "prod" in rendered
+        assert "environment-prod" not in rendered
+
+
+class TestCommentedOutFence:
+    """A fence with directives inside a multi-line HTML comment stays the author's text."""
+
+    SOURCE = "<!--\n```command\n[label deploy.sh]\nmake\n```\n-->\n\nafter\n"
+
+    def test_expand_source_leaves_the_comment_unchanged(self) -> None:
+        assert expand_source(self.SOURCE) == self.SOURCE
+
+    def test_in_process_render_keeps_the_comment_whole(self) -> None:
+        rendered = render_fence(self.SOURCE)
+
+        # superfences still highlights the fence inside the comment; markwright applies nothing to it
+        assert rendered.startswith("<!--\n")
+        assert "[label deploy.sh]" in rendered
+        assert "code-label" not in rendered
+        assert "mw-fence" not in rendered
+        assert "<p>after</p>" in rendered
+
+
+class TestMarkedFenceIsItsOwnBlock:
+    """A fence that gains a marker gets a blank line before it, so it never joins the paragraph above."""
+
+    TIGHT_LIST = "- Run this:\n    ```command\n    ls\n    ```\n- next\n"
+    MARKER = '<!-- mw-fence:{"version": 1, "prefix_type": "command", "prefix_value": "$"} -->'
+
+    def test_the_marker_gets_a_blank_line_before_it_under_a_tight_list_item(self) -> None:
+        assert expand_source(self.TIGHT_LIST) == (
+            f"- Run this:\n\n    {self.MARKER}\n\n    ```bash\n    ls\n    ```\n\n- next\n"
+        )
+
+    def test_a_marker_at_column_zero_gets_a_blank_line_after_a_text_line(self) -> None:
+        assert expand_source("Intro\n```command\nls\n```\n") == f"Intro\n\n{self.MARKER}\n```bash\nls\n```\n"
+
+    def test_a_fence_after_a_blank_line_gets_no_extra_blank_line(self) -> None:
+        assert expand_source("Intro\n\n```command\nls\n```\n") == f"Intro\n\n{self.MARKER}\n```bash\nls\n```\n"
+
+    def test_a_fence_at_the_start_of_the_document_gets_no_leading_blank_line(self) -> None:
+        assert expand_source("```command\nls\n```\n").startswith("<!--")
+
+    def test_an_unmarked_fence_under_a_list_item_is_unchanged(self) -> None:
+        source = "- Run this:\n    ```bash\n    ls\n    ```\n- next\n"
+
+        assert expand_source(source) == source
+
+    def test_a_quoted_fence_is_unchanged(self) -> None:
+        source = "> Run this:\n> ```command\n> ls\n> ```\n"
+
+        assert expand_source(source) == (f"> Run this:\n>\n> {self.MARKER}\n>\n> ```bash\n> ls\n> ```\n")
+
+    def test_in_process_the_fence_stays_in_the_first_item_and_the_second_item_survives(self) -> None:
+        result = render_fence(self.TIGHT_LIST)
+
+        assert result.count("<li>") == 2
+        assert "<p>Run this:</p>" in result
+        assert result.index('data-prefix="$"') < result.index("next")
+        assert "<li>\n<p>next</p>\n</li>" in result
+        assert "mw-fence" not in result
+
+    def test_item_text_after_the_fence_ends_in_a_blank_line_before_the_next_item(self) -> None:
+        result = expand_source("- Run this:\n    ```command\n    ls\n    ```\n    After.\n- next\n")
+
+        assert result.endswith("    ```\n\n    After.\n\n- next\n")
+
+    def test_item_text_after_the_fence_that_ends_in_a_blank_line_is_unchanged(self) -> None:
+        result = expand_source("- Run this:\n    ```command\n    ls\n    ```\n    After.\n\n- next\n")
+
+        assert result.endswith("    ```\n\n    After.\n\n- next\n")
+
+    def test_item_text_that_holds_a_second_fence_ends_in_a_blank_line_after_that_fence(self) -> None:
+        source = "- Run this:\n    ```command\n    ls\n    ```\n    Then:\n    ```bash\n    pwd\n    ```\n- next\n"
+
+        assert expand_source(source).endswith("    Then:\n    ```bash\n    pwd\n    ```\n\n- next\n")
+
+    def test_in_process_the_item_after_text_that_follows_the_fence_stays_an_item(self) -> None:
+        result = render_fence("- Run this:\n    ```command\n    ls\n    ```\n    After.\n- next\n")
+
+        assert result.count("<li>") == 2
+        assert "<p>After.</p>" in result
+        assert "<li>\n<p>next</p>\n</li>" in result
+
+    def test_in_process_a_list_with_an_unmarked_fence_stays_tight(self) -> None:
+        result = render_fence("- Run this:\n    ```bash\n    ls\n    ```\n- next\n")
+
+        assert "<li>Run this:" in result
+
+
+class TestPrefixFlagBesideHighlighterAttributes:
+    """A flag in the info string keeps working beside a highlighter attribute such as ``hl_lines``."""
+
+    @pytest.mark.parametrize(
+        ("info", "prefix_type", "fence_line"),
+        [
+            ('command hl_lines="1"', "command", '```bash hl_lines="1"'),
+            ('command title="x.sh"', "command", '```bash title="x.sh"'),
+            ("command {hl_lines=[1]}", "command", "```bash {hl_lines=[1]}"),
+            ("command{hl_lines=[1]}", "command", "```bash{hl_lines=[1]}"),
+            ('command,python hl_lines="1 2"', "command", '```python hl_lines="1 2"'),
+            ('line_numbers,python linenums="1"', "line_numbers", '```python linenums="1"'),
+            ('command title="a,b"', "command", '```bash title="a,b"'),
+            ('super_user   title="x"', "super_user", '```bash title="x"'),
+        ],
+    )
+    def test_the_flag_is_read_and_the_attribute_passes_through(
+        self, info: str, prefix_type: str, fence_line: str
+    ) -> None:
+        result = expand_source(f"```{info}\nls\n```\n")
+
+        assert f'"prefix_type": "{prefix_type}"' in result
+        assert fence_line in result.split("\n")
+
+    @pytest.mark.parametrize("info", ['python hl_lines="1,2"', 'python title="a,b"', "python", "bash {hl_lines=[1]}"])
+    def test_an_info_string_with_no_flag_is_unchanged_byte_for_byte(self, info: str) -> None:
+        source = f"```{info}\nls\n```\n"
+
+        assert expand_source(source) == source
+
+    def test_an_attribute_with_no_language_gets_a_plain_text_language(self) -> None:
+        assert '```text hl_lines="1"' in expand_source('```line_numbers hl_lines="1"\nls\n```\n')
+        assert "```text{hl_lines=[1]}" in expand_source("```line_numbers{hl_lines=[1]}\nls\n```\n")
+
+    def test_a_flag_with_no_attribute_and_no_language_stays_empty(self) -> None:
+        assert expand_source("```line_numbers\nls\n```\n").split("\n")[1] == "```"
+
+    def test_in_process_command_with_hl_lines_renders_the_prefix_and_the_highlighted_line(self) -> None:
+        result = render_fence('```command hl_lines="1"\nls\n```\n')
+
+        assert 'data-prefix="$"' in result
+        assert 'class="hll"' in result
+
+    def test_in_process_command_with_a_title_renders_the_filename_and_the_prefix(self) -> None:
+        result = render_fence('```command title="x.sh"\nls\n```\n')
+
+        assert 'data-prefix="$"' in result
+        assert "x.sh" in result
+
+
+class TestMarkedFenceUnderAShallowListItem:
+    """A marked fence indented one to three columns stays in its item, where a blank line would end it."""
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "- Run this:\n  ```command\n  ls\n  ```\n- next\n",
+            "1. Run this:\n   ```command\n   ls\n   ```\n2. next\n",
+            "- Run this:\n    ```command\n    ls\n    ```\n- next\n",
+        ],
+        ids=["bullet-2", "ordered-3", "bullet-4"],
+    )
+    def test_in_process_the_list_stays_one_list_with_the_fence_in_the_first_item(self, source: str) -> None:
+        result = render_fence(source)
+
+        assert result.count("<ul>") + result.count("<ol>") == 2
+        assert result.count("</ul>") + result.count("</ol>") == 2
+        assert result.index('data-prefix="$"') < result.index("next")
+        assert result.index("<li>") < result.index('data-prefix="$"') < result.rindex("<li>")
+
+    def test_a_two_column_marker_goes_at_four_columns_with_no_blank_line_around_it(self) -> None:
+        result = expand_source("- Run this:\n  ```command\n  ls\n  ```\n- next\n")
+
+        assert "\n\n" not in result
+        assert result.split("\n")[1].startswith("    <!-- mw-fence:")
+        assert result.split("\n")[2] == "  ```bash"
+
+
+class TestInProcessFlagWithAttributeAndNoLanguage:
+    def test_the_highlighted_line_and_the_prefixes_survive(self) -> None:
+        result = render_fence('```line_numbers hl_lines="1"\nalpha\nbeta\n```\n')
+
+        assert 'class="hll"' in result
+        assert 'data-prefix="1"' in result
+        assert 'data-prefix="2"' in result
+
+
+class TestPrefixAroundSpansThatWrapAWholeLine:
+    """A span a highlighter wraps around a whole line closes inside that line's <li>, with no empty line after."""
+
+    COMMAND_MARKER = '<!-- mw-fence:{"version": 1, "prefix_type": "command", "prefix_value": "$"} -->\n'
+    HL_LINES_SOURCE = '```command hl_lines="1"\nls\ncd x\n```\n'
+
+    @staticmethod
+    def render_with_highlight_config(source: str, highlight_config: dict[str, object]) -> str:
+        instance = markdown.Markdown(
+            extensions=["pymdownx.superfences", "pymdownx.highlight", "markwright.fence"],
+            extension_configs={"pymdownx.highlight": highlight_config},
+        )
+        return instance.convert(source)
+
+    def test_in_process_hl_lines_closes_the_span_inside_the_first_item(self) -> None:
+        result = self.render_with_highlight_config(self.HL_LINES_SOURCE, {})
+
+        assert (
+            '<ol><li data-prefix="$"><span class="hll">ls\n</span></li>'
+            '<li data-prefix="$"><span class="nb">cd</span><span class="w"> </span>x\n</li></ol>\n'
+        ) in result
+
+    def test_in_process_line_spans_close_both_spans_inside_each_item(self) -> None:
+        result = self.render_with_highlight_config(self.HL_LINES_SOURCE, {"line_spans": "__span"})
+
+        assert (
+            '<ol><li data-prefix="$"><span id="__span-0-1"><span class="hll">ls\n</span></span></li>'
+            '<li data-prefix="$"><span id="__span-0-2"><span class="nb">cd</span><span class="w"> </span>x\n'
+            "</span></li></ol>\n"
+        ) in result
+
+    def test_registry_round_trip_gives_the_same_wrap(self) -> None:
+        pre_output = run_pre(self.HL_LINES_SOURCE, ["fence"])
+        rendered = _stub_render(pre_output)
+
+        result = run_post(rendered, ["fence"])
+
+        assert (
+            '<ol><li data-prefix="$"><span class="hll">ls\n</span></li>'
+            '<li data-prefix="$"><span class="nb">cd</span><span class="w"> </span>x\n</li></ol>\n'
+        ) in result
+
+    def test_pygments_hl_lines_fixture_has_no_trailing_empty_item(self) -> None:
+        html_input = (
+            self.COMMAND_MARKER + '<div class="highlight"><pre><span></span><code>'
+            '<span class="hll">ls\n</span><span class="hll">cd x\n</span>pwd\n</code></pre></div>'
+        )
+
+        result = apply_html(html_input)
+
+        assert (
+            '<ol><li data-prefix="$"><span class="hll">ls\n</span></li>'
+            '<li data-prefix="$"><span class="hll">cd x\n</span></li>'
+            '<li data-prefix="$">pwd\n</li></ol>\n'
+        ) in result
+
+    def test_chroma_inline_style_fixture_gives_one_item_per_line(self) -> None:
+        # Line markup captured from a Hugo build (noClasses = true, hl_lines=[1]); the <pre> style is shortened
+        html_input = (
+            self.COMMAND_MARKER + '<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;">'
+            '<code class="language-bash" data-lang="bash">'
+            '<span style="display:flex; background-color:#3c3d38"><span>ls\n</span></span>'
+            '<span style="display:flex;"><span>cd x\n</span></span></code></pre></div>'
+        )
+
+        result = apply_html(html_input)
+
+        assert (
+            '<ol><li data-prefix="$"><span style="display:flex; background-color:#3c3d38"><span>ls\n</span></span></li>'
+            '<li data-prefix="$"><span style="display:flex;"><span>cd x\n</span></span></li></ol>\n'
+        ) in result
+        assert result.count("<li data-prefix=") == 2
+
+
+def render_with_highlight(source: str, highlight_config: dict[str, object]) -> str:
+    """Render source in-process with ``pymdownx.highlight`` set to ``highlight_config``."""
+    instance = markdown.Markdown(
+        extensions=["pymdownx.superfences", "pymdownx.highlight", "markwright.fence"],
+        extension_configs={"pymdownx.highlight": highlight_config},
+    )
+    return instance.convert(source)
+
+
+class TestPrefixBesideLineNumbers:
+    """Line numbers beside a label or a prefix: the code <pre> is styled and the gutter <pre> is not."""
+
+    LABELED_COMMAND = "```command\n[label a.sh]\n[secondary_label sec]\n[environment local]\nls\ncd x\n```\n"
+    COMMAND_MARKER = (
+        '<!-- mw-fence:{"version": 1, "prefix_type": "command", "prefix_value": "$", '
+        '"label": "a.sh", "secondary_label": "sec", "environment": "local"} -->\n'
+    )
+    LABEL = '<div class="code-label" title="a.sh">a.sh</div>\n\n'
+    SECONDARY = '<div class="secondary-code-label" title="sec">sec</div>'
+    PYGMENTS_GUTTER = (
+        '<td class="linenos"><div class="linenodiv"><pre><span></span>'
+        '<span class="normal">1</span>\n<span class="normal">2</span></pre></div></td>'
+    )
+
+    def test_in_process_table_binds_the_classes_and_prefixes_to_the_code_pre(self) -> None:
+        result = render_with_highlight(self.LABELED_COMMAND, {"linenums": True})
+
+        assert self.PYGMENTS_GUTTER in result
+        assert (
+            '<td class="code"><div><pre class="prefixed command environment-local"><span></span><code>'
+            f'{self.SECONDARY}<ol><li data-prefix="$">ls\n</li><li data-prefix="$">'
+            '<span class="nb">cd</span><span class="w"> </span>x\n</li></ol>\n</code></pre></div></td>'
+        ) in result
+        assert result.index("code-label") < result.index("<table")
+        assert result.count("<li data-prefix=") == 2
+
+    def test_in_process_line_numbers_flag_numbers_the_code_lines_beside_a_table(self) -> None:
+        result = render_with_highlight("```line_numbers\nls\ncd x\n```\n", {"linenums": True})
+
+        assert self.PYGMENTS_GUTTER in result
+        assert '<pre class="prefixed line_numbers"><span></span><code><ol><li data-prefix="1">ls\n</li>' in result
+        assert result.count("<li data-prefix=") == 2
+
+    @pytest.mark.parametrize(
+        ("style", "number"),
+        [
+            ("inline", '<span class="linenos">{n}</span>'),
+            ("pymdownx-inline", '<span class="linenos" data-linenos="{n} "></span>'),
+        ],
+    )
+    def test_in_process_inline_layouts_keep_each_number_in_its_line_item(self, style: str, number: str) -> None:
+        result = render_with_highlight(self.LABELED_COMMAND, {"linenums": True, "linenums_style": style})
+
+        assert f'<ol><li data-prefix="$">{number.format(n=1)}ls\n</li>' in result
+        assert f'<li data-prefix="$">{number.format(n=2)}<span class="nb">cd</span>' in result
+        assert '<pre class="prefixed command environment-local"><span></span><code>' in result
+        assert result.count("<li data-prefix=") == 2
+
+    @pytest.mark.parametrize(
+        "highlight_config",
+        [
+            {"linenums": True},
+            {"linenums": True, "linenums_style": "inline"},
+            {"linenums": True, "linenums_style": "pymdownx-inline"},
+        ],
+    )
+    def test_registry_round_trip_matches_the_in_process_render(self, highlight_config: dict[str, object]) -> None:
+        stub = markdown.Markdown(
+            extensions=["pymdownx.superfences", "pymdownx.highlight"],
+            extension_configs={"pymdownx.highlight": highlight_config},
+        )
+
+        result = run_post(stub.convert(run_pre(self.LABELED_COMMAND, ["fence"])), ["fence"])
+
+        assert result == render_with_highlight(self.LABELED_COMMAND, highlight_config)
+
+    TITLED_COMMAND = (
+        '```command title="x.sh"\n[label a.sh]\n[secondary_label sec]\n[environment local]\nls\ncd x\n```\n'
+    )
+
+    @pytest.mark.parametrize(
+        "highlight_config",
+        [
+            {"linenums": True},
+            {"linenums": True, "anchor_linenums": True, "line_spans": "__span"},
+        ],
+        ids=["table", "table-anchors-and-line-spans"],
+    )
+    def test_a_titled_fence_beside_a_table_styles_the_code_pre_and_leaves_the_title_row(
+        self, highlight_config: dict[str, object]
+    ) -> None:
+        result = render_with_highlight(self.TITLED_COMMAND, highlight_config)
+
+        assert '<tr><th colspan="2" class="filename"><span class="filename">x.sh</span></th></tr>' in result
+        assert '<td class="linenos"><div class="linenodiv"><pre><span></span>' in result
+        assert '<td class="code"><div><pre class="prefixed command environment-local"><span></span><code>' in result
+        assert result.count("prefixed") == 1
+        assert result.count("<li data-prefix=") == 2
+        assert result.index("code-label") < result.index("<table")
+
+    def test_registry_round_trip_of_a_titled_fence_matches_the_in_process_render(self) -> None:
+        highlight_config: dict[str, object] = {"linenums": True}
+        stub = markdown.Markdown(
+            extensions=["pymdownx.superfences", "pymdownx.highlight"],
+            extension_configs={"pymdownx.highlight": highlight_config},
+        )
+
+        result = run_post(stub.convert(run_pre(self.TITLED_COMMAND, ["fence"])), ["fence"])
+
+        assert result == render_with_highlight(self.TITLED_COMMAND, highlight_config)
+        assert '<td class="code"><div><pre class="prefixed command environment-local">' in result
+
+    def test_chroma_table_fixture_styles_the_code_pre_and_leaves_the_gutter(self) -> None:
+        # Markup captured from a Hugo build (lineNos = true, noClasses = false)
+        html_input = (
+            self.COMMAND_MARKER + '<div class="highlight"><div class="chroma">\n'
+            '<table class="lntable"><tr><td class="lntd">\n'
+            '<pre tabindex="0" class="chroma"><code><span class="lnt">1\n</span>'
+            '<span class="lnt">2\n</span></code></pre></td>\n'
+            '<td class="lntd">\n'
+            '<pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash">'
+            '<span class="line"><span class="cl">ls\n</span></span>'
+            '<span class="line"><span class="cl"><span class="nb">cd</span> x\n</span></span>'
+            "</code></pre></td></tr></table>\n"
+            "</div>\n</div>"
+        )
+
+        result = apply_html(html_input)
+
+        assert (
+            '<pre tabindex="0" class="chroma"><code><span class="lnt">1\n</span>'
+            '<span class="lnt">2\n</span></code></pre></td>'
+        ) in result
+        assert (
+            '<pre tabindex="0" class="prefixed command environment-local chroma">'
+            f'<code class="language-bash" data-lang="bash">{self.SECONDARY}<ol>'
+            '<li data-prefix="$"><span class="line"><span class="cl">ls\n</span></span></li>'
+            '<li data-prefix="$"><span class="line"><span class="cl"><span class="nb">cd</span> x\n</span></span></li>'
+            "</ol>\n</code></pre></td>"
+        ) in result
+        assert result.startswith(self.LABEL)
+        assert result.count("<li data-prefix=") == 2
+
+    def test_chroma_inline_style_table_fixture_styles_the_code_pre_and_leaves_the_gutter(self) -> None:
+        # Markup captured from a Hugo build (lineNos = true, noClasses = true); each long <pre> and <td>
+        # style value is shortened to its first declaration, which changes nothing the test reads
+        html_input = (
+            self.COMMAND_MARKER + '<div class="highlight"><div style="color:#f8f8f2;">\n'
+            '<table style="border-spacing:0;"><tr><td style="vertical-align:top;">\n'
+            '<pre tabindex="0" style="color:#f8f8f2;"><code>'
+            '<span style="white-space:pre;">1\n</span><span style="white-space:pre;">2\n</span></code></pre></td>\n'
+            '<td style="vertical-align:top;;width:100%">\n'
+            '<pre tabindex="0" style="color:#f8f8f2;"><code class="language-bash" data-lang="bash">'
+            '<span style="display:flex;"><span>ls\n</span></span>'
+            '<span style="display:flex;"><span>cd x\n</span></span></code></pre></td></tr></table>\n'
+            "</div>\n</div>"
+        )
+
+        result = apply_html(html_input)
+
+        assert '<pre tabindex="0" style="color:#f8f8f2;"><code><span style="white-space:pre;">1\n' in result
+        assert (
+            '<pre class="prefixed command environment-local" tabindex="0" style="color:#f8f8f2;">'
+            f'<code class="language-bash" data-lang="bash">{self.SECONDARY}<ol>'
+            '<li data-prefix="$"><span style="display:flex;"><span>ls\n</span></span></li>'
+            '<li data-prefix="$"><span style="display:flex;"><span>cd x\n</span></span></li></ol>'
+        ) in result
+        assert result.count("<li data-prefix=") == 2
+
+    def test_chroma_inline_layout_fixture_keeps_each_number_in_its_line_item(self) -> None:
+        # Markup captured from a Hugo build (lineNos = true, lineNumbersInTable = false, noClasses = false)
+        html_input = (
+            self.COMMAND_MARKER + '<div class="highlight"><pre tabindex="0" class="chroma">'
+            '<code class="language-bash" data-lang="bash">'
+            '<span class="line"><span class="ln">1</span><span class="cl">ls\n</span></span>'
+            '<span class="line"><span class="ln">2</span><span class="cl"><span class="nb">cd</span> x\n</span></span>'
+            "</code></pre></div>"
+        )
+
+        result = apply_html(html_input)
+
+        assert (
+            '<pre tabindex="0" class="prefixed command environment-local chroma">'
+            f'<code class="language-bash" data-lang="bash">{self.SECONDARY}<ol>'
+            '<li data-prefix="$"><span class="line"><span class="ln">1</span><span class="cl">ls\n</span></span></li>'
+            '<li data-prefix="$"><span class="line"><span class="ln">2</span><span class="cl">'
+        ) in result
+        assert result.count("<li data-prefix=") == 2
+
+    def test_a_pre_after_a_closed_table_is_not_a_gutter(self) -> None:
+        html_input = (
+            "<table><tr><td>cell</td></tr></table>\n"
+            + self.COMMAND_MARKER
+            + '<div class="highlight"><pre><code>ls\n</code></pre></div>'
+        )
+
+        result = apply_html(html_input)
+
+        assert '<pre class="prefixed command environment-local"><code>' in result
+        assert result.count("<li data-prefix=") == 1
+
+    def test_a_pre_in_a_table_with_one_cell_is_not_a_gutter(self) -> None:
+        html_input = self.COMMAND_MARKER + "<table><tr><td><pre><code>ls\n</code></pre></td></tr></table>"
+
+        result = apply_html(html_input)
+
+        assert '<pre class="prefixed command environment-local"><code>' in result
+        assert result.count("<li data-prefix=") == 1
+
+    def test_a_pre_in_the_second_cell_of_a_table_is_not_a_gutter(self) -> None:
+        html_input = self.COMMAND_MARKER + "<table><tr><td>note</td><td><pre><code>ls\n</code></pre></td></tr></table>"
+
+        result = apply_html(html_input)
+
+        assert '<td><pre class="prefixed command environment-local"><code>' in result
+
+
+class TestPrefixInAnAuthorsTable:
+    """A table the author wrote is not a line-number gutter: each marked fence in it is styled on its own <pre>."""
+
+    LINUX_MARKER = '<!-- mw-fence:{"version": 1, "prefix_type": "command", "prefix_value": "$"} -->\n'
+    WINDOWS_MARKER = '<!-- mw-fence:{"version": 1, "prefix_type": "custom_prefix", "prefix_value": ">"} -->\n'
+    LINUX_BLOCK = '<div class="highlight"><pre><span></span><code>ls\n</code></pre></div>'
+    WINDOWS_BLOCK = '<div class="highlight"><pre><span></span><code>dir\n</code></pre></div>'
+    LINUX_STYLED = (
+        '<pre class="prefixed command"><span></span><code><ol><li data-prefix="$">ls\n</li></ol>\n</code></pre>'
+    )
+    WINDOWS_STYLED = (
+        '<pre class="prefixed custom_prefix"><span></span><code>'
+        '<ol><li data-prefix="&gt;">dir\n</li></ol>\n</code></pre>'
+    )
+
+    def side_by_side(self, header: str = "") -> str:
+        return (
+            f"<table>{header}<tr><td>\n{self.LINUX_MARKER}{self.LINUX_BLOCK}\n</td>"
+            f"<td>\n{self.WINDOWS_MARKER}{self.WINDOWS_BLOCK}\n</td></tr></table>"
+        )
+
+    def test_a_marked_fence_in_each_cell_of_a_two_column_table_is_styled(self) -> None:
+        result = apply_html(self.side_by_side())
+
+        assert self.LINUX_STYLED in result
+        assert self.WINDOWS_STYLED in result
+
+    def test_a_table_with_a_header_row_styles_each_fence(self) -> None:
+        result = apply_html(self.side_by_side("<tr><th>Linux</th><th>Windows</th></tr>"))
+
+        assert self.LINUX_STYLED in result
+        assert self.WINDOWS_STYLED in result
+
+    def test_a_one_column_table_styles_the_fence_in_each_row(self) -> None:
+        html_input = (
+            f"<table><tr><td>{self.LINUX_MARKER}{self.LINUX_BLOCK}</td></tr>"
+            f"<tr><td>{self.WINDOWS_MARKER}{self.WINDOWS_BLOCK}</td></tr></table>"
+        )
+
+        result = apply_html(html_input)
+
+        assert self.LINUX_STYLED in result
+        assert self.WINDOWS_STYLED in result
+
+    def test_an_unmarked_fence_in_the_second_cell_stays_as_it_was(self) -> None:
+        html_input = (
+            f"<table><tr><td>{self.LINUX_MARKER}{self.LINUX_BLOCK}</td><td>{self.WINDOWS_BLOCK}</td></tr></table>"
+        )
+
+        result = apply_html(html_input)
+
+        assert self.LINUX_STYLED in result
+        assert f"<td>{self.WINDOWS_BLOCK}</td>" in result
+
+    def test_a_marked_fence_with_no_numbers_ignores_a_table_after_it(self) -> None:
+        # The unmarked fence's line-number table sits in the first fence's block, after its own <pre>
+        numbered = (
+            '<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv">'
+            '<pre><span></span><span class="normal">1</span></pre></div></td><td class="code"><div>'
+            "<pre><span></span><code>dir\n</code></pre></div></td></tr></table></div>"
+        )
+
+        result = apply_html(self.LINUX_MARKER + self.LINUX_BLOCK + "\n" + numbered)
+
+        assert self.LINUX_STYLED in result
+        assert result.count("<li data-prefix=") == 1
+        assert numbered in result
+
+    def test_a_line_number_table_inside_an_authors_cell_styles_its_code_pre(self) -> None:
+        numbered = (
+            '<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv">'
+            '<pre><span></span><span class="normal">1</span></pre></div></td><td class="code"><div>'
+            "<pre><span></span><code>ls\n</code></pre></div></td></tr></table></div>"
+        )
+        html_input = f"<table><tr><td>{self.LINUX_MARKER}{numbered}</td><td>other</td></tr></table>"
+
+        result = apply_html(html_input)
+
+        assert '<pre><span></span><span class="normal">1</span></pre>' in result
+        assert f'<td class="code"><div>{self.LINUX_STYLED}</div></td>' in result
+
+    def test_a_table_closed_before_the_fence_is_not_read_as_its_gutter(self) -> None:
+        html_input = f"<table><tr><td>a</td><td>b</td></tr></table>{self.LINUX_MARKER}{self.LINUX_BLOCK}"
+
+        result = apply_html(html_input)
+
+        assert self.LINUX_STYLED in result

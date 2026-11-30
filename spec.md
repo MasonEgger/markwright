@@ -39,6 +39,7 @@ Likely future directions are tracked under Roadmap Deferred.
 - Container pairing scans lines through `_fences`, so an opener or closer inside fenced or indented code stays literal; no Markdown parser is added
 - Config law (see `docs/config.md`, Config Rules): omitting a key means its default, a list names exactly what it holds (empty allowlist allows nothing, empty denylist removes nothing), a setting that makes a feature a no-op is legal but emits a `ConfigWarning`, and every option is validated at the boundary with a `ConfigError`, never a traceback
 - Library code raises; only the `mw` CLI boundary turns exceptions into exit codes
+- A diagnostic never changes the rendered HTML or an exit code; it only reports
 - `__init__.py` re-exports only the public API with `__all__`
 - The `do-markdownit` name is preserved in attribution (NOTICE, README); the package and CLI use the `markwright` / `mw` brand
 - Never commit to `main`; branch, open a PR, squash-merge, and only Mason merges
@@ -56,6 +57,18 @@ Tools the `bpe:validator` agent should consult when reviewing diffs in `/bpe:goa
 
 **Notes:** Validator should apply the `python:python` taste profile to code under `src/markwright/` and `tests/`, and the `content-design` review to prose under `docs/`, the README, and the CHANGELOG. The repo's own gate (`just check`) owns correctness, coverage, lint, and types, so the validator focuses on taste and convention rather than re-running tests.
 
+## External tool candidates
+
+Cached by `/bpe:plan` on 2026-11-26 from `bpe:cheap-research`; unverified community listings, none installed in the session, so no plan section declares them.
+
+- mkdocs (jamie-bitflight python3-development) :: MkDocs CLI, mkdocs.yml, Material theme and plugin guidance :: https://www.claudepluginhub.com/skills/jamie-bitflight-python3-development-plugins-python3-development-2/mkdocs
+- mkdocs-documentation (kettleofketchup) :: MkDocs docs skill, may cover hooks and strict builds :: https://www.claudepluginhub.com/skills/kettleofketchup-mkdocs-documentation-plugins-mkdocs-documentation/mkdocs-documentation
+- mkdocs (julianobarbosa claude-code-skills) :: MkDocs config and usage, overlaps the two above :: https://www.skills.sh/julianobarbosa/claude-code-skills/mkdocs
+- python3-development (jamie-bitflight) :: pytest, mutmut, and pytest-mock guidance; overlaps python:python :: https://skills.sh/jamie-bitflight/claude_skills/python3-development
+- markdown-linting (melodic-software) :: Markdown linting for authored docs, not scanner internals :: https://www.skills.sh/melodic-software/claude-code-plugins/markdown-linting
+- docs-as-code (spjoshis) :: Markdown-to-static-site workflow with an MkDocs layout; low relevance :: https://skills.sh/spjoshis/claude-code-plugins/docs-as-code
+- md-docs (paulrberg) :: Markdown docs conventions; low relevance :: https://www.skills.sh/paulrberg/dot-agents/md-docs
+
 ## Roadmap / phase log
 
 **Shipped:**
@@ -69,6 +82,7 @@ Tools the `bpe:validator` agent should consult when reviewing diffs in `/bpe:goa
 - material-mapping: the Material mapping docs page, `docs/material-mapping.md`, listing what gives each Material reference feature in-process and under Hugo, with the gaps; docs-only, Step 29 of the fix plan (.ai-sessions/fix-plan-0.4.0/)
 - fix-plan-0.4.0: the 26-step 0.4.0 fix plan (container postprocessor priority, the containers fixes, block bodies, pre-stage order, #31, #32, #33, #34, annotate overlap, hardening, and the docs catch-up), converged (.ai-sessions/fix-plan-0.4.0/)
 - 0.4.0 release: PR #35 merged on 2026-11-22 and tagged `v0.4.0`; done by hand, outside the bpe loop, since `pyproject.toml`, `uv.lock`, and the workflows are outside `paths:`; version 0.4.0, the `markdown` floor at `>=3.8.2`, and the dev dependency `mkdocs>=1.6,<2`; it closes #16, #20, #29, #30, #31, #32, #33, and #34
+- polish-gaps: every recorded gap closed in 16 steps (diagnostics as records in-process and in `mw render`, true source lines, the strict docs hook, HTML regions every stage skips or reads, embeds and marked fences as their own blocks, and line prefixes under every highlighter layout), converged (.ai-sessions/polish-gaps/)
 
 **Upcoming:**
 - Bartleby follow-up to 0.4.0, in the Bartleby repo: `selected_extensions` with no `enable` list goes from eight names to fifteen and Bartleby pins the eight in a test, and its private imports move to the public `disallowed_environments`
@@ -79,20 +93,17 @@ Tools the `bpe:validator` agent should consult when reviewing diffs in `/bpe:goa
 - `youtube-nocookie` option: reduces tracking even for `eager`; worth a separate issue
 - `mw-` rename of the existing embed CSS classes: align them with the `mw-embed` preview hooks; nothing blocks it before 1.0, but it is a separate concern from the containers phase
 - Richer Material-parity features past the 0.4.0 contracts: lightbox galleries, captions, and `srcset`; annotation forms beyond a block plus its following list; each 0.4.0 extension stays minimal, revisit per issue
-- `mw pre` parity inside Markdown constructs it cannot see without a parser: a highlight marker or icon shortcode inside an image's alt text, a link title, a link destination, a link reference definition, or the text content of a raw HTML block is rewritten by `mw pre` (a block that opens with exactly the mermaid stage's `<pre class="mermaid">` tag is the one exception: the icons stage leaves it literal), which leaves markup inside an attribute or breaks the link, while in-process a marker in alt text, a title, or a destination is consumed and every other case stays literal; a directive line inside a raw HTML block or a `<pre>` block is expanded by `mw pre`, and in-process too when it is a `[grid]`, `[card]`, or `[tab]` container line (those preprocessors run ahead of `html_block`), while any other directive line there is left literal in-process; the icons pre stage skips HTML tags, comments, and autolinks (the single-line grammar), and the highlight pre stage does not, so a pair inside an autolink or a tag's attribute breaks the link or the tag; the rest needs a block-level scanner or a Decision that the CLI's behavior is the reference, revisit per issue
 - Grid extras: card column spans (`[card 2]`), per-breakpoint column counts (`[grid 1 2 3]`), and config defaults for columns, gap, or minimum width; revisit per issue
 - Tab extras: a marker that selects a tab other than the first, and one that forces a new set right after another; revisit when a page needs either
 - Move the docs site to Bartleby: once Bartleby reaches parity and releases, before May 5, 2027; the docs keep loading markwright's own CSS and JavaScript samples through Bartleby's `extra_css` and `extra_js`, so the samples stay exercised
 - Full `mw pre` idempotence for a document with container problems: a line that already carries a problem marker is not read as a directive on a second pass, so a `[card]` outside a grid leaves its `[/card]` to gain a stray-closer report, and a `[grid]` left literal by a stray `[/grid]` is read as the list shortcut; a valid document is unaffected, revisit if a pipeline runs `mw pre` twice
 - pymdown-extensions 13.x: checked on 2026-11-16 by the plan review (markwright's suite passes on 13.0 and 13.1 with `mw render` byte-identical to 12.2, and Bartleby's suite gives the same result on 13.1 as on 12.2); re-check when a release past 13.1 appears
-- In-process diagnostics: a way for `mw render`, MkDocs, and a host that renders through Python-Markdown to collect what `mw post --warn` reports; today only the pipeline reports, and `disallowed_environments` gives a host the disallowed environment names; revisit when a host asks for the rest
-- Problem report line numbers: a line map through `run_pre`, so a report names the source line even when an earlier stage added lines above it or `mw pre` passed a front matter block through above it; the report already names the directive and the reason
 - Fence marker binding: bind an `mw-fence` marker only to a `<pre>` that follows it with nothing but whitespace between; every case that differs needs a fence the renderer failed to render, unchanged since 0.1.0
 - `[button]` argument checks: a style word followed by one token reads the style word as the URL; it needs an author mistake and is visibly wrong on the page
 - Pre-stage scan cost: the fence and indented-code scan runs once per stage and is quadratic for a document of unclosed fence openers, and two directive regexes backtrack on a line of thousands of spaces; ordinary documents scale linearly (about 0.09 s for the 25 pages under `docs/` on the development machine, measured by timing `run_pre` over each page, with the result of a scan remembered per document so stages that leave the text unchanged share it); a stage that rewrites the text still makes the next stage scan it again, and one scan per `run_pre` shared by every stage is the fix, and a host that renders untrusted Markdown should know before 1.0
 - Parser hygiene (cut from the 0.4.0 plan on 2026-11-20): no abbreviated long options, the missing-subcommand usage on stderr, `--config ""` as an error, and the source named in every no-op warning; none changes a correct invocation
 - Hardening for input no author types (cut from the 0.4.0 plan on 2026-11-20): one integer helper for directive and annotation integers, and `decode_marker` skipping a payload no JSON reader accepts; each needs a digit string past 4,300 characters, a non-ASCII digit, or a marker comment edited by hand, and ends the stage in a traceback today; revisit if a host renders untrusted Markdown
-- Multi-line HTML comment region (cut from the 0.4.0 plan on 2026-11-20): `_fences` reading a block from `<!--` to `-->` as a region its callers skip, so a commented-out directive stays commented out; the `Known gap` sentence under Rules Every Feature Follows says what happens today; revisit per issue
+- A MkDocs plugin in the package: the docs site's hook (`docs/hooks/strict_warnings.py`) is the worked example of routing `RenderWarning` into MkDocs' logger for `--strict`; a plugin needs an entry point in `pyproject.toml` and ties markwright to MkDocs, which reaches end of life on May 5, 2027; revisit if a second MkDocs host asks
 - Release pipeline hygiene: actions pinned by SHA, protection rules on the `pypi` environment and on `main`, a tag-equals-version check in the publish workflow, and the `Typing :: Typed` classifier; none changes what installs or runs
 
 ## Goals
@@ -160,9 +171,20 @@ Docs paths are under `docs/` and code paths under `src/markwright/`.
   A definition (`: text`) needs a line before it, since extra `def_list` reads a leading colon line as a paragraph; markwright does not check that the preceding line is a term, and it does not read `md_in_html` or `attr_list` blocks.
   A directive's expansion starts every line at the directive line's indentation, which keeps it in the body in-process; a directive at column 0 expands byte-identically.
   `mw pre` follows the opener, since a document that carries `!!!`, `???`, or `===` is written for a renderer that reads them; under a CommonMark renderer with no such extension the body is indented code, and an expanded directive there shows as code text.
-  Known gap (directive in a multi-line HTML comment): `_fences` does not read a multi-line HTML comment as a region its callers skip, so `mw pre` writes a tab, grid, or annotate marker comment inside the author's comment, the marker's `-->` ends that comment, and the commented-out text is published; for a fence directive the in-process path does the same.
+  A multi-line HTML comment is a region every stage skips, as CommonMark's HTML block reads a comment: a line that starts, after up to three columns of indentation, with `<!--` and holds no `-->` opens it, and the first later line that holds `-->` closes it (an unclosed comment runs to the end of the document).
+  A directive, a fence, a highlight marker, or an icon shortcode inside it stays as the author wrote it, in both paths, so commented-out text stays commented out.
+  A comment that closes on its opening line is not a region, so the marker comments markwright emits keep being read.
+- Raw HTML is not a barrier.
+  A highlight pair or an icon shortcode in the text between tags of a raw HTML block the author wrote (a `<div>` and its content) renders in both paths, as a directive line and the containers already do.
+  In-process a preprocessor at 20.5, below every directive preprocessor (21) and above `html_block` (20), so a directive line is expanded before its text is read and the load order never matters, runs the highlight and icons source transforms over the lines of each raw HTML block, which the inline processors never see; a pair or shortcode inside a tag's attribute stays as written.
+  In-process a block runs through its matching closing tag, as Python-Markdown reads it, and through `mw pre` through the first blank line, as CommonMark reads it; the markwright markup agrees in both paths, and what each renderer does with plain text after a blank line inside a block stays the renderer's.
+  The directive preprocessors (the embeds, button, lightbox, and annotate) run at 21 in-process, beside grid and tabs and ahead of Python-Markdown's `html_block` (20), so a directive line inside a raw HTML block with no blank lines expands there as it does through `mw pre`.
+  The highlight pre stage skips HTML tags, comments, and autolinks, as the icons pre stage does, so a marker inside a tag's attribute never breaks the tag.
+  An embed inside a raw HTML block gains no blank line around it, since under CommonMark a blank line ends the block and turns the lines after it into Markdown.
+  A `<pre>`, `<script>`, `<style>`, or `<textarea>` block (CommonMark's first HTML block kind, which runs through its closing tag in both renderers) is verbatim content: every pre stage skips it, in both paths, the way it skips fenced code, so a block the mermaid stage emitted keeps its text with no rule of its own.
+  The tag name is read in any case, the block ends at the line holding the matching close tag (an unclosed block runs to the end of the document), and text after the close tag on its line is prose.
 - Two paths give one result: the in-process Python-Markdown render and `mw pre | renderer | mw post` produce the same HTML for the same source apart from blank lines between blocks, and `tests/test_roundtrip.py` asserts it after dropping blank lines outside `<pre>`, a hypothesis property over markwright's grammar included.
-  Where the two paths differ on a document an author is likely to write, the entry says so under `Known gap`.
+  Where the two paths differ on a document an author is likely to write, the entry says so under `Known gap`, or under a `Decision` when the difference is deliberate.
 - A pre stage that needs its post stage hands data over in a marker comment, `<!-- NAME:{JSON} -->`, with `"version": 1` in the payload.
   A marker is read fail-soft: malformed JSON, a non-object payload, an unsupported version, a wrongly typed field, or no `<pre>` or `<code>` element before the next marker is skipped and reported under `--warn`, and unknown fields are ignored.
 - markwright emits markup only.
@@ -184,6 +206,8 @@ Docs paths are under `docs/` and code paths under `src/markwright/`.
   Exactly one backslash is removed for an escape, a paired marker's characters are removed, and every tag stays where it is, so a `<span>` that held only a backslash or part of a marker remains, empty; a revealed literal marker is written `&lt;&#94;&gt;`, so a second `mw post` leaves it alone.
   In prose `mw pre` reads the backslashes before a marker in pairs: an odd run escapes the marker, and `mw pre` then adds one backslash and writes the marker's `<` as `&lt;`, so Python-Markdown and a CommonMark renderer both hand `mw post` the escaped form; an even run leaves the marker live, as the in-process path already reads it.
 - The pre stage wraps prose markers only, outside fenced code, indented code, and inline code spans.
+  It also skips HTML tags, comments, and autolinks, in both paths (the in-process inline processor reads the same grammar), so a marker inside a tag's attribute stays as written and a pair may still span a tag.
+  It works inside a raw HTML block, by the raw HTML rule under Rules Every Feature Follows.
   The post stage reads the escaped `&lt;^&gt;` form from text tokens only (never an attribute, a `<script>`, a `<style>`, a `<title>`, or a `<textarea>`, whose content a browser shows as characters) and wraps each text run between a pair on its own, so a `<mark>` never crosses a syntax-highlight `<span>`.
 - It takes no options.
 
@@ -192,20 +216,32 @@ Docs paths are under `docs/` and code paths under `src/markwright/`.
 - Directives are the first lines inside a fence: `[label TEXT]`, `[secondary_label TEXT]`, and `[environment NAME]`.
 - Prefix flags go in the info string, comma-separated, with the language before or after them (`line_numbers,python`): `line_numbers`, `command` (a `$` prefix), `super_user` (a `#` prefix), and `custom_prefix(TEXT)` with `\s` for a space.
   The last three set the language to `bash` when the info string names none.
+  The info string splits at its first space or `{`: before it are the comma-separated language and flags, and the rest passes through untouched, so a highlighter attribute keeps working beside a flag; `command hl_lines="1"`, `command title="x.sh"`, and Hugo's `command {hl_lines=[1]}` all give the `$` prefix, and `mw pre` writes `bash hl_lines="1"`.
+  With no language left and an attribute after the flags (`line_numbers hl_lines="1"`), `mw pre` writes `text` before the attribute, so a renderer does not take the attribute as the language.
 - Output: `<div class="code-label" title="TEXT">` before the block, `<div class="secondary-code-label" title="TEXT">` inside the `<code>`, `environment-NAME` on the `<pre>`, and for a prefix `prefixed TYPE` on the `<pre>` with each line wrapped in `<ol><li data-prefix="...">`.
 - Directives work in every closed fence `_fences` finds (indented up to three columns, inside a list item, or behind block quote markers); an unclosed fence is read as prose, so its directives stay text.
   For a fence behind block quote markers `mw pre` writes the marker comment behind the same markers, with a blank quoted line (`>`) on each side, so it stays inside the quote and outside the paragraph before the fence under Python-Markdown and under a CommonMark renderer.
-  Known gap (fence in a tight list): in-process, an indented fence with a directive or prefix flag directly under a tight list item's text ends the list at that item; put a blank line before the fence.
+  A fence that gains a marker is its own block: when the line before the marker is not blank, the pre stage writes a blank line there (empty, or the bare quote markers for a quoted fence), in both paths, so a fence directly under a tight list item's text stays in that item and the item renders loose, as Hugo already renders it; a list with no marked fence stays tight.
+  A fence indented four or more columns also gets a blank line after its closing fence when text follows, and that text gets one before the first less indented line, so the next list item stays an item in-process, with or without item text after the fence.
+  A fence indented one to three columns right under a text line, as under a short list marker, gets its marker at four columns with no blank line around it, in both paths, since Python-Markdown ends the item at a blank line there; the item stays one item and the list stays one list.
 - Options: `allowed_environments` (omitted allows every name; an empty list allows none and warns; an unlisted `[environment NAME]` line stays in the code as text), `label_class`, and `secondary_label_class`.
+  An unlisted environment is reported: the `mw-fence` marker carries `disallowed_environment` with the name and `line` with the directive's source line (a fence with nothing else to carry gets a marker with only those fields), still version 1 since unknown fields are ignored, and the post stage reports it in both paths as a `Diagnostic` with the reason `disallowed-environment`.
+  The marker holds the first such line only, matching where fence stops reading; `disallowed_environments` lists every name.
+  Decision (2026-11-26): a fence whose only directive is a disallowed environment gains the marker that carries the report, so it is a marked fence and follows the marked-fence block rule (the same block structure as the fence with an allowed environment); the Invariants line "A diagnostic never changes the rendered HTML" is about reading the report, and the post stage and the in-process reader change nothing beyond removing the comment.
   `label_class` and `secondary_label_class` accept space-separated class tokens of letters, digits, `-`, and `_`; any other value is a `ConfigError`, or an `OptionError` in-process.
   `fence.py` exposes the scan (`environment_names`) that lists the environment names a document's fence directives name, by the same rules the pre stage extracts them with; the host API function below is built on it.
-- The `mw-fence` marker (version 1: `label`, `secondary_label`, `environment`, `prefix_type`, `prefix_value`, each present only when set) sits before the fence at the fence's indentation, followed by a blank line when the fence is indented.
+- The `mw-fence` marker (version 1: `label`, `secondary_label`, `environment`, `prefix_type`, `prefix_value`, `disallowed_environment`, `line`, each present only when set) sits before the fence, placed by the marked-fence block rule above.
   A `line_numbers` flag that replaces an earlier `command`, `super_user`, or `custom_prefix` drops `prefix_value`.
   The fence itself is kept, so the renderer still highlights the code, and the post stage styles the first `<pre>` or `<code>` after the marker and before the next one, however far away, an inline code span included.
-- Line prefixes handle two renderers: Pygments emits flat newline-delimited lines, and Chroma (Hugo) wraps each line in `<span class="line">` when `noClasses = false`.
-  A Chroma line that already ends with a newline gains no second one.
-  Known gap (line prefixes and wrapping spans): a span the highlighter wraps around a whole line is cut by the prefix wrap, so under Pygments with `hl_lines` or `line_spans`, and under Chroma with Hugo's default `noClasses = true`, the span closes in the next `<li>` and one empty prefixed line is added.
-  Known gap (line-number tables): with `linenums` under Pygments or `lineNos = true` under Hugo the marker binds to the gutter `<pre>`, so the classes, and under Hugo the label and the prefixes, land on the line numbers.
+- Line prefixes handle every highlighter output through one rule: a line ends at its newline plus the closing tags right after it, so a span the highlighter wraps around a whole line stays inside that line's `<li>`.
+  That covers Pygments flat lines, Pygments `hl_lines` and `line_spans`, Chroma's `<span class="line">` with `noClasses = false`, and Chroma's `<span style="display:flex;">` with Hugo's default `noClasses = true`.
+  A line that already ends with a newline gains no second one, and no empty prefixed line follows the last line.
+  Beside the highlighter's own line numbers, the marker binds to the code `<pre>`: with numbers in a table (`linenums` under Pygments, `lineNos = true` or `{linenos=table}` under Hugo) the first `<pre>` is the gutter's, so the post stage takes the `<pre>` in the table's second cell instead.
+  The gutter is found by position: the first `<td>` of a table that opens after the marker comment and before the `<pre>` and has a second `<td>`, whatever classes or inline styles the cells carry (Hugo's `noClasses = true` gives them none) and whatever else the highlighter adds around them, such as the `<th>` filename row Pygments writes for a `title`, anchor links, and line spans.
+  A table the author wrote opens before the marker, so it is never a gutter, and each marked fence in it is styled on its own `<pre>`.
+  The classes, the secondary label, and the prefix `<li>` elements land on that code `<pre>`, the gutter `<pre>` stays as the highlighter wrote it, and the label sits before the table.
+  An inline layout (Pygments `linenums_style` `inline` or `pymdownx-inline`, Hugo `lineNumbersInTable = false` or `{linenos=inline}`) has one `<pre>`, and each `<li>` holds its number and its code, so a prefixed line shows its prefix, its number, and its code.
+  In-code `<^>` highlight and `[annotate]` bind to the same code `<pre>`, so both work beside a table.
 
 ### Embeds
 
@@ -226,8 +262,16 @@ Each embed line becomes raw HTML that matches `do-markdownit`'s output, its inli
 - In-process, the expanded HTML is stashed so Markdown does not re-parse it; `mw pre` emits it inline.
 - youtube, codepen, twitter, and instagram take the `load` option, described under Click-to-Load.
   slideshow and image_compare take no options.
-- Known gap (embed beside other content): an embed line with no blank line before and after it renders inside the neighboring paragraph, list item, or heading in-process and as its own block through `mw pre`, and under a CommonMark renderer the lines that follow it up to the next blank line are raw HTML; put a blank line on both sides.
-  An embed indented under a list item stays in the item in-process, since the expansion keeps the line's indentation.
+- An embed is always its own block: when the line before or after an embed line is not blank, the pre stage adds a blank line there, so the embed splits the paragraph, list item text, or heading it sat beside, and the lines after it render as Markdown under a CommonMark renderer and in-process alike.
+  Inside a raw HTML block no blank line is added, by the raw HTML rule under Rules Every Feature Follows.
+  `mw pre` adds the blank lines at every indentation, since a CommonMark renderer keeps a list item going across a blank line at the item's content column; the item renders loose.
+  Where the pre stage adds the blank line after an indented embed, the text after the embed gets one too, before the first less indented line, so the next list item stays an item in-process, where a loose item's last paragraph would otherwise take that line in.
+  In-process, an embed indented one to three columns, as under a short list marker, gets none, since Python-Markdown ends the item at a blank line before content indented less than four columns; the embed stays in the item, which stays tight.
+  Decision (2026-11-27): an embed indented one to three columns under a list item departs from Two paths give one result, because no one `mw pre` output satisfies both list rules: a CommonMark renderer needs the blank lines to end the raw HTML block, and Python-Markdown ends a list item at a blank line before content indented less than four columns.
+  The item is loose behind `mw pre` and a CommonMark renderer and tight in-process, with the embed in the item and the text after it rendered as Markdown in both.
+  A renderer with Python-Markdown's four-column list rule placed behind `mw pre` ends the list at that item, so a Python-Markdown site loads the extensions in-process; indenting the embed four columns keeps it in the item there, rendering as in-process apart from a `<p>` around the iframe.
+  The expansion itself is unchanged, so `eager` output for an embed line that already had a blank line on each side stays byte-identical.
+  An embed indented under a list item stays in the item in both paths, since the expansion keeps the line's indentation.
 
 ### Click-to-Load
 
@@ -270,9 +314,8 @@ Each embed line becomes raw HTML that matches `do-markdownit`'s output, its inli
   `:lucide-check:` reads `check.svg` from the `lucide` pack, a file in a subdirectory joins its path parts with hyphens, and prefixes match longest first.
 - Anything before the `<svg` tag in a file is dropped and the markup is joined onto one line; in-process the SVG is otherwise unchanged, and through `mw pre` the renderer parses Markdown in its text content, a `<title>` included.
 - A shortcode that names no pack or no file stays literal text.
-- Shortcodes resolve in prose only: never in fenced code, indented code, an inline code span, or an HTML tag, and `mw pre` also leaves a diagram that the mermaid stage emitted alone (a line that starts with exactly `<pre class="mermaid">`, through the first `</pre>` after it; text after the tag on that line is prose), since in-process the diagram is stashed, by markwright or by Python-Markdown's own raw HTML pass, and never read.
+- Shortcodes resolve in prose only: never in fenced code, indented code, an inline code span, an HTML tag, a multi-line comment, or a verbatim block (`<pre>`, `<script>`, `<style>`, `<textarea>`, by the rules under Rules Every Feature Follows), so a diagram the mermaid stage emitted keeps its text in both paths.
   The icons pre stage runs after every directive stage, so a shortcode inside a `[button]`, `[lightbox]`, `[tab]`, or embed line gives what the in-process render gives, and a converted `mermaid` diagram keeps its shortcode text.
-  Decision (2026-11-20): `mw pre` reads a block that opens with the mermaid stage's tag as a CommonMark renderer reads it, as raw HTML through the first `</pre>` with no fence line inside it read as a fence, so under Hugo a shortcode after the block renders as an icon whatever the block holds; under a Python-Markdown renderer with a fenced code extension, which reads a fence line inside the block as a fence, an author-written block that holds one does not match the in-process render.
 - A relative pack path resolves against the directory `mw` or the host runs from.
 - With `packs` omitted the extension does nothing, an empty `packs` warns, and a `packs` that is not a table, a path that is not a string, or a directory that does not exist is a boundary error.
   An SVG file that cannot be read or is not UTF-8 is a boundary error that names the file.
@@ -312,7 +355,7 @@ Problems:
 - An unclosed `[card]` or `[tab]`, a stray closer, or a paired `[card]` whose nearest enclosing container is not a block grid stays literal text and is reported under `--warn`.
   A `[card]` outside a block grid is reported once, on its opener.
 - `mw pre` and `mw post` are separate processes, so each report travels as a problem marker: the pre stage appends an `mw-grid-problem` (grid and card lines) or `mw-tab-problem` (tab lines) comment to the literal line, and the post stage composes one `--warn` message from it and removes the comment.
-  The payload is `version` 1, the 1-based `line` in the stage's input, which is the source line only when no earlier stage added lines above it and the document has no front matter block (`mw pre` hands the stages the text after it), the `directive`, and a `reason` from a closed vocabulary (`unclosed`, `stray-closer`, `card-outside-grid`), so a marker that decodes puts only fixed text on stderr; a marker that fails to decode is reported on one line with its payload shown through `repr`, which escapes control characters.
+  The payload is `version` 1, the 1-based `line` in the source (through the line map under Config and the Host API), the `directive`, and a `reason` from a closed vocabulary (`unclosed`, `stray-closer`, `card-outside-grid`), so a marker that decodes puts only fixed text on stderr; a marker that fails to decode is reported on one line with its payload shown through `repr`, which escapes control characters.
 - A line that is not an opener at all (an invalid `[grid ...]`, a `[tab ]` with no name) stays literal with no report.
 
 Both paths:
@@ -368,15 +411,19 @@ Both paths:
 - `mw` is a stdin-to-stdout filter, so the syntax works around any renderer: `mw pre < in.md | some-renderer | mw post > out.html`.
   `mw` reads and writes UTF-8 whatever the locale or `PYTHONIOENCODING` says, and input that is not UTF-8 is one `mw: error:` line and exit 2.
   `mw pre` passes a leading YAML (`---`) or TOML (`+++`) front matter block through untouched: the block starts on the first line and ends at the next line that is the same delimiter, and a first line of `---` with no closing line is read as Markdown.
-- `mw pre` runs every selected extension's source stage, and `mw post` runs every HTML stage, in the registry's priority order, which mirrors the in-process order; CLAUDE.md, Processor Priority Reference, holds the full table.
+- `mw pre` runs every selected extension's source stage, and `mw post` runs every HTML stage, in the registry's priority order; CLAUDE.md, Processor Priority Reference, holds the full table.
+  The registry keeps 20 for the embeds, button, lightbox, and annotate, so the CLI runs grid and tabs ahead of them, while in-process all of them tie at 21 and run in load order; no order among them changes the output, and the highlight and icons raw-HTML preprocessors run after them at 20.5.
 - `mw post` is complete on its own: it needs no marker to inject a provider script, and running it twice neither double-injects a script nor double-wraps a mark.
 - `mw render` is the one-shot in-process path: a `markdown.Markdown` with `pymdownx.superfences`, `pymdownx.highlight`, and the selected extensions, and no other extension, so it renders no admonitions and no `md_in_html`; its syntax highlighting needs Pygments, which markwright does not depend on.
 - `mw config` prints the resolved configuration and the source of every value, `mw list` prints each extension and its stages and takes no flags, and `mw --version` prints the version.
 - Flags on `pre`, `post`, `render`, and `config`: `--config PATH` loads exactly that file, and `--exclude NAME` (repeatable, applied last) drops an extension.
-  `--warn` (`post` only) writes advisory diagnostics to stderr without changing the output or the exit code.
-  `mw post` takes the config key `warn` as the default for its diagnostics; `--warn` turns them on and `--no-warn` turns them off, whatever the config says, and the last of the two on the command line wins.
-  The pair exists on `mw post` only, `mw config` shows the resolved value and its source, and the diagnostics stay plain stderr lines that `PYTHONWARNINGS=error` does not escalate.
-  Known gap (in-process diagnostics): the in-process path collects no diagnostics, so `mw render`, MkDocs, and a host that renders through Python-Markdown never see what `mw post --warn` reports, and no path reports a disallowed environment; a host gets those names from `disallowed_environments`.
+  `--warn` (`post` and `render`) writes advisory diagnostics to stderr without changing the output or the exit code.
+  `mw post` and `mw render` take the config key `warn` as the default for their diagnostics; `--warn` turns them on and `--no-warn` turns them off, whatever the config says, and the last of the two on the command line wins.
+  The pair exists on `mw post` and `mw render`, and `mw config` shows the resolved value and its source.
+  The diagnostics are stderr lines that `PYTHONWARNINGS=error` does not escalate: plain lines from `mw post`, and `mw: warning:` lines from `mw render`, where each is a `RenderWarning`.
+  The in-process path reports the same diagnostics: each post stage hands every problem to one `report` call, which appends a `Diagnostic` to `md.markwright_diagnostics` (a fresh list for each non-blank document, reset with the `Markdown` instance; Python-Markdown returns before any preprocessor runs on a blank document, so a reused instance keeps the earlier entries until `md.reset()`) and calls `warnings.warn` with a `RenderWarning` that carries it, so the list is the record and the warning is a side effect of the same call.
+  `mw render` prints each `RenderWarning` as one `mw: warning:` line only when the diagnostics are on, while a host that runs with warnings as errors gets the exception it asked for.
+  Python's default warning filter shows an identical message once per location, so a host that wants every report from a multi-page build reads the list or sets the `always` filter for `RenderWarning`; the docs say so.
 - Exit codes: 0 on success, an empty selection included; 2 on a config error, with one `mw: error:` line, and on a usage error, with argparse's usage text; for `mw pre`, `mw post`, and `mw render`, a decode error, a closed stream, a broken pipe, and an unreadable icon file are each one `mw: error:` line and exit 2, as is an unreadable or non-UTF-8 config file, so no input to those three ends in a traceback; `mw list` and `mw config` write with plain `print`, so a broken pipe on them is not covered.
 - An empty selection prints one `mw: warning:` line and exits 0; `mw pre` and `mw post` then pass input through unchanged, and `mw render` renders it as plain Markdown.
   Each `ConfigWarning` is one `mw: warning:` line, so a config with two no-op settings prints two, and other warnings keep Python's format.
@@ -398,6 +445,11 @@ Both paths:
   A config file that cannot be read or is not UTF-8 is a `ConfigError`.
 - The host API, re-exported from the package root, lets a host tool carry a markwright table in its own config file: `config_from_mapping(table, source)` validates a parsed table with the same rules as a file, `selected_extensions(config)` applies `enable` and `disable` (an empty selection warns and returns an empty list), and `extension_configs(config, names)` builds the `markwright.<name>` option dicts for `markdown.Markdown`.
   `mw render` builds its own `Markdown` through `selected_extensions` and `extension_configs`.
+- A `Diagnostic` is a frozen record of `extension`, `line`, `directive`, `reason`, and `message`, and the package root re-exports it with `RenderWarning`; `mw post --warn` prints each one's `message`.
+  `reason` comes from a closed vocabulary listed on the CLI docs page: the container reasons `unclosed`, `stray-closer`, and `card-outside-grid`, `disallowed-environment`, and one reason for each problem a marker can have, `malformed-marker`, `no-target`, and `unmatched-marker`; `directive` is the directive as written, or `None` for a problem with no directive.
+- `line` is the 1-based line in the text the author wrote: for `mw`, the input file with its front matter block counted; in-process, the text handed to `convert()`, so a host that strips front matter itself adds that block's length.
+  `run_pre` keeps a line map through the stages (`rebase_marker_lines`), so a line an earlier stage added above a problem never shifts it; in-process, the preprocessor that resets the diagnostics also keeps the source lines for fence, grid, and tabs to rebase against.
+  A problem only the post stage can see (a malformed marker, a marker with no block after it) has `line` `None`.
 - The public names are `Config`, `ConfigError`, `ConfigWarning`, `OptionError`, those three functions, and `disallowed_environments`; `load_config` is not public, and Bartleby is the first consumer.
   `disallowed_environments(source, config)` returns each environment name a fence directive names outside `fence.allowed_environments`, once each, in order of first appearance.
   It scans with fence's own rules (a directive counts only among a fence's leading lines, label and secondary-label lines are skipped, and a directive inside a nested fence's source is code), with two stated additions: a disallowed environment line does not end the scan of that fence, so each disallowed name among the leading lines is reported although fence stops reading directives at the first; and a `mermaid` fence is skipped when `mermaid` is selected, since that stage replaces the fence before fence reads it.
@@ -410,10 +462,11 @@ Both paths:
 
 - The MkDocs Material site in `docs/` documents and demonstrates every feature: one page per extension with its usage, its syntax, rendered examples, the HTML and marker contracts where the extension has them, and a Host CSS and Script section.
   The grid page leads with a block-grid demo and the tabs page with a tab-set demo.
-- It is also the worked host example: `docs/stylesheets/extra.css`, `docs/javascripts/` (a pinned mermaid.js from a CDN, the lightbox `<dialog>`, the annotation tooltips), and two small, credited, liberally licensed icon packs (`lucide` and `mw`) under `docs/icons/`.
+- It is also the worked host example: `docs/stylesheets/extra.css`, `docs/javascripts/` (a pinned mermaid.js from a CDN, the lightbox `<dialog>`, the annotation tooltips), `docs/hooks/strict_warnings.py` (the strict-mode hook), and two small, credited, liberally licensed icon packs (`lucide` and `mw`) under `docs/icons/`.
   None of it ships in the package.
 - The reference pages are Configuration, Click-to-Load, the CLI reference, the Pipeline Guide, Renderer Requirements, the MkDocs and Hugo integration guides, the Material Mapping page (each Material reference feature against its in-process and Hugo providers, with the gaps), and the Demo page.
 - `just docs-build` (strict) is the gate for it.
+  `docs/hooks/strict_warnings.py`, loaded through `hooks:` in `mkdocs.yml`, sends each `RenderWarning` to the `mkdocs.plugins.markwright` logger at WARNING with the `always` filter, so `mkdocs build --strict`, and with it `just docs-build`, fails on a markwright diagnostic; the MkDocs integration page documents the hook as the host example, and no docs page renders a live problem.
 
 ## Non-goals
 
@@ -437,8 +490,13 @@ Permanent; markwright does not do these:
 - **`config.py`** owns discovery, parsing, validation, the resolved `Config` (a frozen pydantic model), and the public host API. It depends on `registry` (`EXTENSION_NAMES`, `OPTION_NAMES`, `REGISTRY`), `_diagnostics` (`ConfigWarning`, `OptionError`), and `fence` (the environment scan behind `disallowed_environments`), and nothing else; never on `cli`.
   `disallowed_environments` lives here with the other host API functions and calls the scan `fence.py` exposes, so `config` imports `fence` and `fence` never imports `config`.
 - **`registry.py`** maps each extension name to a pydantic `StageSpec` (stage functions, priorities, the extension class, its option checker) and provides `run_pre`, `run_post`, and `describe`. Selection lives in `config.selected_extensions`; there is no `registry.select_extensions`.
+  `run_pre` keeps the line map from each stage's input back to the source, through `StageSpec.line_markers`, so a stage writes the source line into a problem marker.
+- **`_diagnostics.py`** owns `ConfigWarning` and `OptionError`.
+  It also owns `Diagnostic`, `RenderWarning`, the one `report` function the in-process post stages of fence, grid, tabs, and annotate call, and `ReportingExtension`, the base class that registers the per-document reset preprocessor; it imports nothing else from markwright.
 - **`_fences.py`** (CommonMark fenced-code scanning) and **`_html.py`** (offset-preserving tokenizing over the stdlib `html.parser`) own structured-text parsing. No stage hand-rolls Markdown-structure or HTML regex; single-line token grammars (embed directives, the marker comment) may stay regex.
   `_fences` also reads the body of a Python-Markdown block opener (an admonition, a details block, a content tab, a definition, a footnote definition) as that block's content, not as indented code.
+  It also finds multi-line comment regions and verbatim HTML blocks, which every pre stage skips like code.
+  It also finds raw HTML blocks (`raw_html_blocks`, read from the stdlib tokenizer by Python-Markdown's extent), the kind the in-process highlight and icons transforms read through `map_raw_html_blocks`.
 - **`_markers.py`** owns the marker-comment contract the post stages share: comment-safe encoding (every `<` and `>` escaped so a payload can never close the comment early, and every backtick escaped so no code span can open inside it), locating markers among `_html` tokens with each marker's block bounds, and fail-soft decode into a strict pydantic payload model.
   It also owns the emission and pairing helpers `grid` and `tabs` share: `marker_block` (one marker as its own indented block, blank lines around it), `inline_problem_marker`, `match_marker_pairs` (stack-match open and close markers by position), and `report_problem_markers`.
   `fence`, `grid`, `tabs`, and `annotate` depend on it; it depends only on `_html`.

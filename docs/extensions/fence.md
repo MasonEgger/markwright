@@ -49,6 +49,11 @@ md = markdown.Markdown(
 | `label_class` | `code-label` | CSS class for the label div. |
 | `secondary_label_class` | `secondary-code-label` | CSS class for the secondary label div. |
 
+An `[environment NAME]` line outside `allowed_environments` stays in the code as text, and the post stage reports it (`mw post --warn`, `mw render --warn`, or a `markwright.Diagnostic` with the reason `disallowed-environment` in-process).
+The report itself changes nothing: the post stage removes the marker comment and leaves the code block as the highlighter wrote it.
+The pre stage does change the source, though: a fence holding only such a line gains an `mw-fence` marker to carry the report, so it renders as its own block like any fence with a directive.
+The report names the first such line of each fence; [`disallowed_environments`](../config.md#diagnostics) lists every name in a document.
+
 All three options apply the same way in-process, through `mw render`, and through the `mw pre | renderer | mw post` pipeline.
 
 Directives work in any fenced code block CommonMark recognizes, including a fence indented up to three spaces, one nested inside a list item, and one inside a block quote (a `> [!NOTE]` alert, for example).
@@ -222,6 +227,53 @@ SELECT * FROM users;
 SHOW TABLES;
 ```
 
+
+### Flags Beside Highlighter Attributes
+
+The flags and the language are the part of the info string before its first space or `{`, comma-separated.
+Whatever follows passes to the highlighter untouched, so a flag works beside `hl_lines`, `title`, or Hugo's brace form.
+A comma inside an attribute value is not a separator.
+`mw pre` writes the fence with its attributes after the language: `command title="deploy.sh"` becomes `bash title="deploy.sh"`.
+With no language left (`line_numbers hl_lines="1"`), `mw pre` writes `text` before the attribute, so a renderer does not take the attribute as the language.
+
+````
+```command title="deploy.sh"
+sudo apt update
+sudo apt install nginx
+```
+````
+
+```command title="deploy.sh"
+sudo apt update
+sudo apt install nginx
+```
+
+Under Hugo, `command {hl_lines=[1]}` keeps both the prefix and Chroma's highlighting.
+
+### Beside Highlighter Line Numbers
+
+A label, a secondary label, an environment, and every prefix flag work with the highlighter's own line numbers, in every layout: Pygments `linenums` (a table, `linenums_style: inline`, or `pymdownx-inline`) and Hugo's `lineNos = true` (a table, or `lineNumbersInTable = false` for inline numbers), set for the site or per fence (`{linenos=table}`, `{linenos=inline}`).
+
+- In a table, the code goes in the second cell.
+  The classes (`prefixed`, `environment-NAME`), the secondary label, and the prefix `<li>` elements land on that cell's `<pre>`.
+  The first cell's `<pre>` holds the numbers and stays as the highlighter wrote it.
+  The label sits before the whole table.
+- With inline numbers, each `<li>` holds its number and its code, so a prefixed line shows the prefix, the number, and the code.
+
+The gutter is the first cell of the table the highlighter wrote for that fence, which opens after the fence's marker and before its code.
+It is found by position, not by class, so this holds with Hugo's `noClasses = true` (inline styles) as well as `noClasses = false`.
+Whatever the highlighter adds around the cells stays where it put it: the filename row Pygments writes as the table's first row for a `title` (the label still sits before the table), anchor links, and line spans.
+A table you wrote yourself, such as a two-column table with a fence in each cell, is never a gutter: each marked fence in it is styled on its own `<pre>`.
+
+```html
+<div class="code-label" title="deploy.sh">deploy.sh</div>
+
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">1</span></pre></div></td><td class="code"><div><pre class="prefixed command"><span></span><code><ol><li data-prefix="$">ls
+</li></ol>
+</code></pre></div></td></tr></table></div>
+```
+
+A `line_numbers` flag numbers the lines with `data-prefix` as well, so it shows a second set of numbers beside the highlighter's own; use one or the other.
 
 ## HTML Contract
 
