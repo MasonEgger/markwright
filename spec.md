@@ -82,6 +82,7 @@ Cached by `/bpe:plan` on 2026-11-26 from `bpe:cheap-research`; unverified commun
 - material-mapping: the Material mapping docs page, `docs/material-mapping.md`, listing what gives each Material reference feature in-process and under Hugo, with the gaps; docs-only, Step 29 of the fix plan (.ai-sessions/fix-plan-0.4.0/)
 - fix-plan-0.4.0: the 26-step 0.4.0 fix plan (container postprocessor priority, the containers fixes, block bodies, pre-stage order, #31, #32, #33, #34, annotate overlap, hardening, and the docs catch-up), converged (.ai-sessions/fix-plan-0.4.0/)
 - 0.4.0 release: PR #35 merged on 2026-11-22 and tagged `v0.4.0`; done by hand, outside the bpe loop, since `pyproject.toml`, `uv.lock`, and the workflows are outside `paths:`; version 0.4.0, the `markdown` floor at `>=3.8.2`, and the dev dependency `mkdocs>=1.6,<2`; it closes #16, #20, #29, #30, #31, #32, #33, and #34
+- polish-gaps: every recorded gap closed in 16 steps (diagnostics as records in-process and in `mw render`, true source lines, the strict docs hook, HTML regions every stage skips or reads, embeds and marked fences as their own blocks, and line prefixes under every highlighter layout), converged (.ai-sessions/polish-gaps/)
 
 **Upcoming:**
 - Bartleby follow-up to 0.4.0, in the Bartleby repo: `selected_extensions` with no `enable` list goes from eight names to fifteen and Bartleby pins the eight in a test, and its private imports move to the public `disallowed_environments`
