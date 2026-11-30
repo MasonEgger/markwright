@@ -5,21 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-### Added
+## [0.5.0] - 2026-11-30
 
-- An `[environment NAME]` directive outside `fence.allowed_environments` is now reported, in `mw post --warn`, `mw render --warn`, and in-process, as a `Diagnostic` with the reason `disallowed-environment`.
-  The `mw-fence` marker (still version 1) carries `disallowed_environment` and `line` for it.
-  A fence holding an unlisted `[environment NAME]` now gains an `mw-fence` marker, so it renders as its own block like any fence with a directive.
-- A render through Python-Markdown now reports what `mw post --warn` reports.
-  The `fence`, `grid`, `tabs`, and `annotate` post stages hand each problem (an unclosed `[card]`, a stray `[/tab]`, a marker with no block after it) to one `report` call, which appends a `Diagnostic` to `md.markwright_diagnostics` and emits one `RenderWarning` that carries it.
-  `Diagnostic` (a frozen record of `extension`, `line`, `directive`, `reason`, and `message`) and `RenderWarning` are re-exported from the package root, and `reason` comes from a closed vocabulary listed on the CLI and config pages.
-  The list is empty at the start of each non-blank `convert()` and after `md.reset()`.
-- `mw render` takes `--warn` and `--no-warn`, and the `warn` config key is now its default too.
-  Each report prints as one `mw: warning:` line on stderr, and `PYTHONWARNINGS=error` does not turn it into a failure there.
-- The docs site loads `docs/hooks/strict_warnings.py`, which logs each `RenderWarning` at WARNING so `mkdocs build --strict` fails on a markwright diagnostic.
-  The MkDocs integration page documents it as a host example.
+The problems `mw post --warn` reports are now `Diagnostic` records, and a render through Python-Markdown and `mw render --warn` report them too.
+The rest of the release makes fences, embeds, highlight pairs, and icons work in the places 0.4.0 left them broken: inside block quotes, tight list items, and raw HTML blocks, beside other text, and under every Pygments and Chroma line layout.
+The changes that can alter the output of an existing document or a caller of the stage functions are listed under Upgrading from 0.4.0.
 
-### Upgrading
+### Upgrading from 0.4.0
 
 - An embed (`[youtube ...]`, `[codepen ...]`, `[twitter ...]`, `[instagram ...]`, `[slideshow ...]`, `[compare ...]`) beside text is now its own block, in `mw pre` and in-process.
   It splits the paragraph, list item text, or heading it sat beside.
@@ -37,8 +29,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The second parameter of every `apply_html` and of `registry.run_post` is now `diagnostics: list[Diagnostic] | None`, where it was `skip_reasons: list[str] | None`.
   A caller that passes the list by keyword renames it, and one that reads the list reads `Diagnostic` records, each with a `message`.
   `mw post --warn` prints the same lines as before.
+- The `markdown` floor is `>=3.11.1`, up from `>=3.8.2`, so an environment pinned below it has to upgrade.
+  Python-Markdown 3.11 and earlier escape an HTML tag whose attribute holds a `<`, so the in-process fix for a highlight pair inside an attribute needs 3.11.1, the first release that passes the suite.
 - A document that holds a directive line, a fence directive, a highlight pair, or an icon shortcode inside a multi-line HTML comment or a `<pre>`, `<script>`, `<style>`, or `<textarea>` block now keeps that text as written, and one that holds them in a raw HTML block such as a `<div>` now renders them in-process, as `mw pre` already did.
   Check such a page if you relied on the old output.
+
+### Added
+
+- An `[environment NAME]` directive outside `fence.allowed_environments` is now reported, in `mw post --warn`, `mw render --warn`, and in-process, as a `Diagnostic` with the reason `disallowed-environment`.
+  The `mw-fence` marker (still version 1) carries `disallowed_environment` and `line` for it.
+  A fence holding an unlisted `[environment NAME]` now gains an `mw-fence` marker, so it renders as its own block like any fence with a directive.
+- A render through Python-Markdown now reports what `mw post --warn` reports.
+  The `fence`, `grid`, `tabs`, and `annotate` post stages hand each problem (an unclosed `[card]`, a stray `[/tab]`, a marker with no block after it) to one `report` call, which appends a `Diagnostic` to `md.markwright_diagnostics` and emits one `RenderWarning` that carries it.
+  `Diagnostic` (a frozen record of `extension`, `line`, `directive`, `reason`, and `message`) and `RenderWarning` are re-exported from the package root, and `reason` comes from a closed vocabulary listed on the CLI and config pages.
+  The list is empty at the start of each non-blank `convert()` and after `md.reset()`.
+- `mw render` takes `--warn` and `--no-warn`, and the `warn` config key is now its default too.
+  Each report prints as one `mw: warning:` line on stderr, and `PYTHONWARNINGS=error` does not turn it into a failure there.
+- The docs site loads `docs/hooks/strict_warnings.py`, which logs each `RenderWarning` at WARNING so `mkdocs build --strict` fails on a markwright diagnostic.
+  The MkDocs integration page documents it as a host example.
 
 ### Fixed
 
@@ -215,7 +223,8 @@ With default settings, output is unchanged for documents 0.2.0 already rendered 
 
 - First release: the highlight, fence, YouTube, CodePen, Twitter, Instagram, slideshow, and image compare extensions, and the `mw` pipeline CLI.
 
-[Unreleased]: https://github.com/MasonEgger/markwright/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/MasonEgger/markwright/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/MasonEgger/markwright/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/MasonEgger/markwright/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/MasonEgger/markwright/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/MasonEgger/markwright/compare/v0.1.0...v0.2.0

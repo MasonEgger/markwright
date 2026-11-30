@@ -27,7 +27,7 @@ Likely future directions are tracked under Roadmap Deferred.
 - Python: per the `python:python` skill and the Code Conventions in CLAUDE.md
 - Docs prose: per the `content-design` skill and the writing rules in CLAUDE.md
 - Stack: a pure-Python package on Python 3.11 through 3.15, built with `hatchling`, managed with `uv`; `just check` (ruff, ruff format, mypy strict, pytest) is the gate and runs after every change
-- Runtime dependencies are `markdown` (floor `>=3.8.2`, the first version that passes the suite, raised from `>=3.4` in 0.4.0), `pymdown-extensions` (floor `>=11.0.1`, set by a security fix), and `pydantic`; adding another needs a spec change
+- Runtime dependencies are `markdown` (floor `>=3.11.1`, the first version that passes the suite, raised from `>=3.8.2` in 0.5.0), `pymdown-extensions` (floor `>=11.0.1`, set by a security fix), and `pydantic`; adding another needs a spec change
 - deps: frozen
 - paths: src/markwright/**, tests/**, docs/**, mkdocs.yml, README.md, CHANGELOG.md, CLAUDE.md, spec.md, plan.md, todo.md, .ai-sessions/**
 - Coverage is reported (line and branch) but not gated; read it and either test or delete what it shows uncovered
@@ -83,6 +83,7 @@ Cached by `/bpe:plan` on 2026-11-26 from `bpe:cheap-research`; unverified commun
 - fix-plan-0.4.0: the 26-step 0.4.0 fix plan (container postprocessor priority, the containers fixes, block bodies, pre-stage order, #31, #32, #33, #34, annotate overlap, hardening, and the docs catch-up), converged (.ai-sessions/fix-plan-0.4.0/)
 - 0.4.0 release: PR #35 merged on 2026-11-22 and tagged `v0.4.0`; done by hand, outside the bpe loop, since `pyproject.toml`, `uv.lock`, and the workflows are outside `paths:`; version 0.4.0, the `markdown` floor at `>=3.8.2`, and the dev dependency `mkdocs>=1.6,<2`; it closes #16, #20, #29, #30, #31, #32, #33, and #34
 - polish-gaps: every recorded gap closed in 16 steps (diagnostics as records in-process and in `mw render`, true source lines, the strict docs hook, HTML regions every stage skips or reads, embeds and marked fences as their own blocks, and line prefixes under every highlighter layout), converged (.ai-sessions/polish-gaps/)
+- 0.5.0 release: PR #45 (polish-gaps) and PR #39 (fences in block quotes) merged and tagged `v0.5.0`, dated 2026-11-30; done by hand, outside the bpe loop; version 0.5.0, the `markdown` floor at `>=3.11.1`, and the lock file upgraded
 
 **Upcoming:**
 - Bartleby follow-up to 0.4.0, in the Bartleby repo: `selected_extensions` with no `enable` list goes from eight names to fifteen and Bartleby pins the eight in a test, and its private imports move to the public `disallowed_environments`
